@@ -75,3 +75,14 @@ workspace, classify sidecars by record type, and apply reviewed legacy fields
 through append-only amendment overlays. The document is intentionally not linked
 into the backlogit backlog and is ready for operator transfer to the source GSD
 workspace for stash, deliberation, and staging.
+## Operator Disposition
+
+The operator accepted the bounded TUNE-001, TUNE-002, TUNE-003, and TUNE-005
+remediations for shipment 223-S. TUNE-004 remains dry-run-only; no live
+`.backlogit/` migration is authorized.
+
+The five foreign operator-WIP skill and prompt files are preserved. The
+`dispose_shipment` registry operation remains with `automatic: false` and
+`requires.confirm: true`. `start.ps1` is not tracked in harness-manifest
+`artifacts[]` and remains guarded by
+`TestU2_Tune20261130_StartupScriptsEnforceKBDBReadOnlyAndContainment`.
