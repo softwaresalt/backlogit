@@ -14,8 +14,14 @@
 # .gsd/stage-worktree-marker.yaml and anything under .gsd/gates/. Entries must stay under
 # .gsd/, use only [A-Za-z0-9._-] segments, and contain no globs, dot segments or .git.
 #
+# TUNE-005 operator-intent reconciliation:
+# - .backlogit/stash.jsonl is covered by the built-in `.backlogit/` directory carry-forward.
+# - .gitignore continuity remains governed by P-011 Part A.
+# - Root .mcp.json is gitignored machine-local MCP configuration; excluding it here
+#   prevents credential and command-surface leakage.
+#
 # files: exact paths. directories: prefixes with a trailing slash.
 schema_version: "1.0.0"
 files:
   - .gsd/config.yaml
-  - .gsd/carry-forward.yaml
+directories: []
