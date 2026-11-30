@@ -1,6 +1,6 @@
 schema_version: "1.1.0"
 installed_at: "2026-05-17T23:40:00Z"
-tuned_at: "2026-11-24T00:16:17Z"
+tuned_at: "2026-11-30T23:28:33Z"
 gsd_version: "1.6.0"
 gsd_home: "C:\\Source\\GitHub\\backlogit\\.bin"
 profile_hash: "0e98a3f7598420b5b67fc5f211251f2dacfeec0db5f1061eb30cb4f55415ffbd"
@@ -492,10 +492,10 @@ artifacts:
   - path: "start.sh"
     primitive: 6
     template: "templates/scripts/start.sh.tmpl"
-    checksum: "f1d3de53c2d105e93d9899cd29291ce7c101a87ce060b1c102507a2bdb3c359f"
-    drift_reason: "Two deliberate upstream divergences. (1) The template's final exec uses \"${copilot_arguments[@]:-}\", which under set -u expands an EMPTY array to one empty-string word and passes a spurious empty argument to copilot; rendered instead with ${copilot_arguments[@]+\"${copilot_arguments[@]}\"}. (2) Copilot review fix (PR #400): the template emits a kbdb sync branch guarded by _sidecar_enabled. kbdb is READ-ONLY inside a workspace and NEVER indexes one, so that branch was removed outright rather than left unreachable via enabled_sidecars, where re-enabling the sidecar would silently reactivate workspace ingestion. Do not auto-revert."
+    checksum: "8383a24888c40efec1b67647e7f7c367fe55a3dc7ec063d2280b4bd8cadacf2b"
+    drift_reason: "GSD 1.6.0 operator-reviewed TUNE-002/TUNE-003 reconciliation. The upstream 1.6.0 template's final exec now uses the set -u-safe \"${copilot_arguments[@]:-}\" expansion, but the workspace-owned launcher was retained with LF line endings and explicit local containment guards. Copilot review fix (PR #400): the template emits a KBDB sync branch guarded by _sidecar_enabled. KBDB is read-only inside a workspace and NEVER indexes one, so that branch remains removed outright rather than merely unreachable. Do not auto-revert."
     drift_allowed: true
-    note: "Installed 2026-08-31 (1.5.0 merge-install gap pass). LF line endings; sidecars rendered as (\"backlogit\" \"engram\"). DELIBERATE UPSTREAM DIVERGENCE (do not revert on a future auto-tune): the template's final exec line uses \"${copilot_arguments[@]:-}\", which under set -u expands an EMPTY array to one empty-string word and passes a spurious empty argument to copilot (empirically confirmed). Rendered instead with the set -u-safe idiom ${copilot_arguments[@]+\"${copilot_arguments[@]}\"}. Report upstream; drop this divergence once the template is fixed."
+    note: "Reconciled 2026-11-30 under TUNE-002/TUNE-003. LF line endings; sidecars rendered as (\"backlogit\" \"engram\"). GSD 1.6.0 fixed the upstream empty-array expansion, while the 2026-08-31 PR #400 KBDB read-only boundary and the workspace's path-containment customizations remain operator-approved. Do not auto-revert."
   - path: ".github/skills/browser-automation/SKILL.md"
     primitive: 10
     template: "templates/skills/browser-automation/SKILL.md.tmpl"
@@ -504,10 +504,10 @@ artifacts:
     primitive: 1
     template: "templates/skills/evolve/SKILL.md.tmpl"
     checksum: "2195adcca4deaa9d8cefb97ab878a19b78a85801441caef0a87be74df7d46c77"
-  - path: ".github/skills/grill-me/SKILL.md"
+  - path: ".github/skills/gsd-interview-me/SKILL.md"
     primitive: 4
-    template: "templates/skills/grill-me/SKILL.md.tmpl"
-    checksum: "871cc9e169048b6228a2c518ec4520cb1ee7deb4737f5f5014602ddc0189fbf4"
+    template: "templates/skills/gsd-interview-me/SKILL.md.tmpl"
+    checksum: "12d6ba531ca0962148c56c57760fd21d6ac43a19c4386e4638870f67d8d85ec7"
   - path: ".github/skills/gsd-dark-mode/SKILL.md"
     primitive: 4
     template: "templates/skills/gsd-dark-mode/SKILL.md.tmpl"
@@ -1184,3 +1184,13 @@ tuning_history:
       - ".github/agents/_stage.agent.md"
       - ".github/agents/_ship.agent.md"
       - ".github/skills/doc-review/SKILL.md"
+  - at: "2026-11-30T23:28:33Z"
+    summary: "TUNE-001 through TUNE-005 GSD 1.6.0 remediation: migrated the interview skill to canonical gsd-interview-me identity, restored KBDB read-only startup behavior, reconciled carry-forward and legacy .backlogit dry-run provenance, recorded LF tuning-report and memory evidence, and preserved dispose_shipment governance. U6 refreshed post-fix manifest identity, checksums, and P-011 foreign-worktree baseline guards. Evidence: .gsd/tuning-reports/2026-11-30-tuning-report.md and docs/memory/2026-11-30/2026-11-30-tune-harness-proposal-memory.md."
+    artifacts:
+      - ".github/skills/gsd-interview-me/SKILL.md"
+      - "start.sh"
+      - ".gsd/carry-forward.yaml"
+      - "docs/decisions/2026-11-30-legacy-backlogit-root-dry-run-review.md"
+      - ".gsd/tuning-reports/2026-11-30-tuning-report.md"
+      - "docs/memory/2026-11-30/2026-11-30-tune-harness-proposal-memory.md"
+      - ".gsd/harness-manifest.yaml"
