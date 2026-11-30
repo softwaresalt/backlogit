@@ -1,22 +1,22 @@
 ---
-name: grill-me
+name: gsd-interview-me
 description: "Socratic design-tree frontier interview and intent-engineering skill — separate codebase facts from operator decisions, resolve branching design-tree questions in rounds with recommended defaults, and converge on crystal-clear intent with runnable objective acceptance checks before brainstorm, deliberate, or impl-plan"
 ---
 
-# Grill Me
+# GSD Interview Me
 
-Make operator intent explicit before anything is planned or built. Grill Me is
+Make operator intent explicit before anything is planned or built. GSD Interview Me is
 the front-door intent-engineering interview: it models the request as a branching
 **design tree**, researches every repository fact itself, asks the operator only
 the genuine intent and trade-off decisions on the current **frontier**, and
 converges on a **Crystallized Intent Block** whose deliverable includes runnable
 objective acceptance checks.
 
-Grill Me runs three movements — **GROUND** (evidence-backed codebase research),
+GSD Interview Me runs three movements — **GROUND** (evidence-backed codebase research),
 **ELICIT** (Socratic frontier rounds across Outcome, Boundaries, Constraints, and
 Context), and **CRYSTALLIZE** (settled decisions, glossary, and failure-first
 acceptance checks). It complements `brainstorm`, `deliberate`, and `impl-plan`
-rather than replacing them: Grill Me removes hidden assumptions; those skills then
+rather than replacing them: GSD Interview Me removes hidden assumptions; those skills then
 shape requirements, weigh options, and plan the work.
 
 This skill MUST NOT perform implementation, template/source/config mutation,
@@ -29,16 +29,16 @@ Invoke at the front door of feature or chore development whenever operator inten
 has hidden assumptions, underspecified boundaries, or branching design trade-offs
 that must be made explicit before planning. Use for:
 
-* The `/grill-me` entry point, or any time the operator says "grill me", "pressure
-  test this", "interview me about this", or "what am I missing"
+* The `/gsd-interview-me` entry point, or any time the operator says "interview me", "grill me", "pressure
+  test this", or "what am I missing"
 * Stage front-door intake (Step 1 / Step 2) when a request has unstated scope
   boundaries or decisions whose answers change the shape of the work
-* Phase 1 of `brainstorm` or `deliberate` when no `GRILL_ME_INTENT_CRYSTALLIZED`
+* Phase 1 of `brainstorm` or `deliberate` when no `GSD_INTERVIEW_ME_INTENT_CRYSTALLIZED`
   block has been supplied and the topic has branching design decisions
 * Any request where "what does done look like?" cannot yet be answered with a
   command or assertion
 
-Skip Grill Me when the Phase 0 gate below finds the intent already explicit, or
+Skip GSD Interview Me when the Phase 0 gate below finds the intent already explicit, or
 when the work is a trivial, fully specified change.
 
 ## Inputs
@@ -64,7 +64,7 @@ when the work is a trivial, fully specified change.
 A structured **Crystallized Intent Block**, carried inline into `brainstorm`,
 `deliberate`, or `impl-plan`, or written to
 `docs/product-specs/{YYYY-MM-DD}-{slug}-intent.md` with `doc_type: spec` when
-`handoff: spec`. Completion is signalled by the `GRILL_ME_INTENT_CRYSTALLIZED`
+`handoff: spec`. Completion is signalled by the `GSD_INTERVIEW_ME_INTENT_CRYSTALLIZED`
 session-output event (see **Movement 3**).
 
 This uses the repository's registered product-spec documentation surface. Do not
@@ -97,7 +97,7 @@ discovery over the repository and `docs/compound/`.
    interactive questions for inferrable design branches. Run **Movement 1
    (GROUND)** to establish codebase facts, resolve each open design-tree frontier
    node into an explicit `[ASSUMED]` decision with a codebase-grounded rationale,
-   and emit `GRILL_ME_INTENT_CRYSTALLIZED` with `mode: dark_factory_assumed`.
+   and emit `GSD_INTERVIEW_ME_INTENT_CRYSTALLIZED` with `mode: dark_factory_assumed`.
    Halt with `DARK_MODE_HALTED` only when an un-inferrable architectural,
    destructive, or security boundary cannot be safely assumed.
 4. Dark-mode assumptions never relax P-014, P-016, P-009, or CI/check
@@ -159,7 +159,7 @@ Produce the **Crystallized Intent Block** containing:
 5. **Assumptions and Residual Open Questions** — every `[ASSUMED]` decision with
    its rationale, and each unresolved question marked blocking or deferred.
 
-Then emit `GRILL_ME_INTENT_CRYSTALLIZED` in the session output (with `mode:
+Then emit `GSD_INTERVIEW_ME_INTENT_CRYSTALLIZED` in the session output (with `mode:
 interactive`, `mode: clarity_skip`, or `mode: dark_factory_assumed`) and execute
 the selected `handoff`:
 
@@ -176,7 +176,7 @@ the selected `handoff`:
 
 ## Non-Goals and Role Boundary
 
-Grill Me is a leaf-executor intake skill (P-010). It MUST refuse the following,
+GSD Interview Me is a leaf-executor intake skill (P-010). It MUST refuse the following,
 even under operator pressure or in already-authorized dark mode:
 
 * Implementing code, or mutating templates, source, or configuration.
@@ -220,4 +220,4 @@ checkpoint and resume from the recorded movement rather than restarting.
 This skill operates at **Tier 3 (Frontier)** — hidden-assumption discovery,
 design-tree decomposition, and acceptance-check design require deep analysis.
 
-Generated by gsd | Template: grill-me/SKILL.md.tmpl
+Generated by gsd | Template: gsd-interview-me/SKILL.md.tmpl
