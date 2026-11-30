@@ -3,7 +3,7 @@
 #
 # This script is self-contained: it loads .env.local, resolves workspace-local
 # AI-tool state directories, runs the sidecar syncs enabled for this workspace
-# (backlogit/Engram/kbdb), resolves the Copilot CLI executable, and
+# (backlogit/Engram; kbdb is read-only MCP only and never synced at startup), resolves the Copilot CLI executable, and
 # launches it directly in THIS shell -- no supervising process, no
 # process-spawning layer in between. This is deliberate: an intermediate
 # process (e.g. a Python launcher) was found to change how many processes are
@@ -18,12 +18,70 @@
 
 set -euo pipefail
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+raw_source="${BASH_SOURCE[0]}"
+host_os="$(uname -s 2>/dev/null || true)"
+case "$host_os" in
+	MINGW*|MSYS*|CYGWIN*) raw_source="${raw_source//\\//}" ;;
+esac
+raw_script_dir="$(dirname -- "$raw_source")"
+logical_dir="$(cd -L -- "$raw_script_dir" && pwd -L)" || exit 1
+physical_dir="$(cd -P -- "$raw_script_dir" && pwd -P)" || exit 1
+
+logical_norm="$logical_dir"
+physical_norm="$physical_dir"
+while [[ "$logical_norm" == *//* ]]; do logical_norm="${logical_norm//\/\//\/}"; done
+while [[ "$physical_norm" == *//* ]]; do physical_norm="${physical_norm//\/\//\/}"; done
+while [[ "$logical_norm" != "/" && "$logical_norm" == */ ]]; do logical_norm="${logical_norm%/}"; done
+while [[ "$physical_norm" != "/" && "$physical_norm" == */ ]]; do physical_norm="${physical_norm%/}"; done
+
+if [[ "$host_os" == "Darwin" && "$logical_norm" =~ ^/(tmp|var|etc)(/.*)?$ ]]; then
+	top_alias="${BASH_REMATCH[1]}"
+	alias_rest="${BASH_REMATCH[2]:-}"
+	if [[ -L "/$top_alias" ]]; then
+		alias_target="$(readlink "/$top_alias")" || exit 1
+		if [[ "$alias_target" == "private/$top_alias" || "$alias_target" == "/private/$top_alias" ]]; then
+			logical_norm="/private/${top_alias}${alias_rest}"
+		fi
+	fi
+fi
+
+cur_prefix="/"
+if [[ -L "$cur_prefix" || ! -d "$cur_prefix" ]]; then
+	echo "ERROR: Refusing symlinked workspace root or ancestor: $cur_prefix" >&2
+	exit 1
+fi
+logical_tail="${logical_norm#/}"
+while [[ -n "$logical_tail" ]]; do
+	if [[ "$logical_tail" == */* ]]; then
+		component="${logical_tail%%/*}"
+		logical_tail="${logical_tail#*/}"
+	else
+		component="$logical_tail"
+		logical_tail=""
+	fi
+	[[ -n "$component" ]] || continue
+	cur_prefix="${cur_prefix%/}/$component"
+	if [[ -L "$cur_prefix" ]]; then
+		echo "ERROR: Refusing symlinked workspace root or ancestor: $cur_prefix" >&2
+		exit 1
+	fi
+	[[ -d "$cur_prefix" ]] || exit 1
+done
+if [[ "$logical_norm" != "$physical_norm" ]]; then
+	echo "ERROR: Refusing symlinked workspace root or ancestor: $logical_norm" >&2
+	exit 1
+fi
+
+script_dir="$physical_dir"
+REPO_ROOT="$script_dir"
 
 # Anchor every child process to the workspace regardless of where this script
-# was invoked from (matches start.ps1's Set-Location).
+# was invoked from (matches start.ps1.tmpl's Set-Location).
 cd "$script_dir"
-for path_entry in "$script_dir/.bin" "$script_dir/.kbdb/bin" "$script_dir/.gsd"; do
+# Preferred GSD-managed tools live under <workspace>/.bin. The additional
+# .kbdb/.gsd entries are retained compatibility lookup paths; .bin is prepended
+# last so it takes highest precedence on PATH.
+for path_entry in "$script_dir" "$script_dir/.kbdb/bin" "$script_dir/.gsd" "$script_dir/.bin"; do
 	export PATH="$path_entry:$PATH"
 done
 
@@ -31,7 +89,7 @@ done
 # KEY=VALUE line is exported only when that variable is not already set. A
 # single pair of matching surrounding quotes is stripped from the value.
 env_local="$script_dir/.env.local"
-if [[ -f "$env_local" ]]; then
+if [[ -f "$env_local" && ! -L "$env_local" ]]; then
 	while IFS= read -r line || [[ -n "$line" ]]; do
 		if [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
 			env_name="${BASH_REMATCH[1]}"
@@ -48,12 +106,200 @@ if [[ -f "$env_local" ]]; then
 	done < "$env_local"
 fi
 
+if win_root="$(cd -P -- "$REPO_ROOT" && pwd -W 2>/dev/null)" && [[ "$win_root" =~ ^[A-Za-z]:/ ]]; then
+	CEILING_SEP=";"
+	CEILING_ROOT="${win_root%/}"
+else
+	CEILING_SEP=":"
+	CEILING_ROOT="$REPO_ROOT"
+fi
+if [[ "$REPO_ROOT" == *"$CEILING_SEP"* ]]; then
+	echo "ERROR: Refusing workspace root containing GIT_CEILING_DIRECTORIES separator '$CEILING_SEP': $REPO_ROOT" >&2
+	exit 1
+fi
+
+DEFAULT_AGENT_TEMP_DIR="$REPO_ROOT/.gsd/runtime/tmp"
+AGENT_TEMP_DIR="${AGENT_TEMP_DIR:-}"
+AGENT_TEMP_DIR="${AGENT_TEMP_DIR%$'\r'}"
+AGENT_TEMP_DIR="${AGENT_TEMP_DIR//\\//}"
+while [[ "$AGENT_TEMP_DIR" == *//* ]]; do AGENT_TEMP_DIR="${AGENT_TEMP_DIR//\/\//\/}"; done
+while [[ "$AGENT_TEMP_DIR" != "/" && "$AGENT_TEMP_DIR" == */ ]]; do AGENT_TEMP_DIR="${AGENT_TEMP_DIR%/}"; done
+
+if [[ "$host_os" == "Darwin" && "$AGENT_TEMP_DIR" =~ ^/(tmp|var|etc)(/.*)?$ ]]; then
+	temp_top_alias="${BASH_REMATCH[1]}"
+	temp_alias_rest="${BASH_REMATCH[2]:-}"
+	if [[ -L "/$temp_top_alias" ]]; then
+		temp_alias_target="$(readlink "/$temp_top_alias")" || exit 1
+		if [[ "$temp_alias_target" == "private/$temp_top_alias" || "$temp_alias_target" == "/private/$temp_top_alias" ]]; then
+			AGENT_TEMP_DIR="/private/${temp_top_alias}${temp_alias_rest}"
+		fi
+	fi
+fi
+
+ceiling_fold="$(printf '%s' "$CEILING_ROOT" | tr '[:upper:]' '[:lower:]')"
+agent_temp_fold="$(printf '%s' "$AGENT_TEMP_DIR" | tr '[:upper:]' '[:lower:]')"
+if [[ "$CEILING_ROOT" != "$REPO_ROOT" && "$agent_temp_fold" == "$ceiling_fold"/* ]]; then
+	AGENT_TEMP_DIR="$REPO_ROOT/${AGENT_TEMP_DIR:${#CEILING_ROOT}+1}"
+fi
+
+valid_temp=true
+if [[ "$AGENT_TEMP_DIR" =~ [[:cntrl:]] ]] || [[ "$AGENT_TEMP_DIR" == *:* || "$AGENT_TEMP_DIR" == *";"* ||
+	"$AGENT_TEMP_DIR" == *"*"* || "$AGENT_TEMP_DIR" == *"?"* || "$AGENT_TEMP_DIR" == *"["* ||
+	"$AGENT_TEMP_DIR" == *"|"* || "$AGENT_TEMP_DIR" == *"<"* || "$AGENT_TEMP_DIR" == *">"* ||
+	"$AGENT_TEMP_DIR" == *"\""* ]]; then
+	valid_temp=false
+fi
+
+raw_temp_segments=()
+if [[ -n "$AGENT_TEMP_DIR" ]]; then
+	IFS='/' read -r -a raw_temp_segments <<< "$AGENT_TEMP_DIR"
+	for seg in "${raw_temp_segments[@]}"; do
+		seg_fold="$(printf '%s' "$seg" | tr '[:upper:]' '[:lower:]')"
+		if [[ "$seg" == ".." || "$seg_fold" == ".git" ]]; then
+			valid_temp=false
+			break
+		fi
+	done
+fi
+
+rel_temp=""
+if [[ -z "$AGENT_TEMP_DIR" ]]; then
+	valid_temp=false
+elif [[ "$AGENT_TEMP_DIR" == "$REPO_ROOT"/* ]]; then
+	rel_temp="${AGENT_TEMP_DIR#"$REPO_ROOT"/}"
+elif [[ "$AGENT_TEMP_DIR" == /* ]]; then
+	valid_temp=false
+	rel_temp=""
+else
+	rel_temp="$AGENT_TEMP_DIR"
+fi
+
+temp_segments=()
+if [[ -n "$rel_temp" ]]; then
+	IFS='/' read -r -a temp_segments <<< "$rel_temp"
+	for seg in "${temp_segments[@]}"; do
+		seg_fold="$(printf '%s' "$seg" | tr '[:upper:]' '[:lower:]')"
+		if [[ -z "$seg" || "$seg" == "." || "$seg" == ".." || "$seg_fold" == ".git" ]]; then
+			valid_temp=false
+			break
+		fi
+	done
+else
+	valid_temp=false
+fi
+
+if [[ "$valid_temp" == true ]]; then
+	rebased_temp="$REPO_ROOT"
+	if [[ -n "$rel_temp" ]]; then
+		for seg in "${temp_segments[@]}"; do
+			seg_fold="$(printf '%s' "$seg" | tr '[:upper:]' '[:lower:]')"
+			if [[ "$seg_fold" == ".git" ]]; then
+				valid_temp=false
+				break
+			fi
+			rebased_temp="$rebased_temp/$seg"
+			if [[ -L "$rebased_temp" ]] || { [[ -e "$rebased_temp" ]] && [[ ! -d "$rebased_temp" ]]; }; then
+				valid_temp=false
+				break
+			fi
+		done
+	fi
+	if [[ "$valid_temp" == true ]]; then
+		AGENT_TEMP_DIR="$rebased_temp"
+	else
+		AGENT_TEMP_DIR="$DEFAULT_AGENT_TEMP_DIR"
+	fi
+else
+	AGENT_TEMP_DIR="$DEFAULT_AGENT_TEMP_DIR"
+fi
+
+rel_temp="${AGENT_TEMP_DIR#"$REPO_ROOT"/}"
+temp_segments=()
+if [[ -n "$rel_temp" ]]; then
+	IFS='/' read -r -a temp_segments <<< "$rel_temp"
+fi
+(
+	cd -P -- "$REPO_ROOT" || exit 1
+	[[ "$(pwd -P)" == "$REPO_ROOT" ]] || exit 1
+	expected_prefix="$REPO_ROOT"
+	if [[ -n "$rel_temp" ]]; then
+		for seg in "${temp_segments[@]}"; do
+			seg_fold="$(printf '%s' "$seg" | tr '[:upper:]' '[:lower:]')"
+			[[ -n "$seg" && "$seg" != "." && "$seg" != ".." && "$seg_fold" != ".git" ]] || exit 1
+			if [[ -L "$seg" ]]; then
+				echo "ERROR: Refusing symlink in AGENT_TEMP_DIR: $expected_prefix/$seg" >&2
+				exit 1
+			fi
+			if [[ ! -e "$seg" ]]; then
+				mkdir -- "$seg" 2>/dev/null || {
+					[[ -d "$seg" && ! -L "$seg" ]] || exit 1
+				}
+			fi
+			[[ ! -L "$seg" && -d "$seg" ]] || {
+				echo "ERROR: Refusing symlink or non-directory in AGENT_TEMP_DIR: $expected_prefix/$seg" >&2
+				exit 1
+			}
+			cd -P -- "$seg" || exit 1
+			expected_prefix="${expected_prefix%/}/$seg"
+			[[ "$(pwd -P)" == "$expected_prefix" ]] || exit 1
+		done
+	fi
+) || exit 1
+
+post_temp="$REPO_ROOT"
+(
+	cd -P -- "$REPO_ROOT" || exit 1
+	if [[ -n "$rel_temp" ]]; then
+		for seg in "${temp_segments[@]}"; do
+			seg_fold="$(printf '%s' "$seg" | tr '[:upper:]' '[:lower:]')"
+			[[ "$seg_fold" != ".git" ]] || exit 1
+			[[ ! -L "$seg" && -d "$seg" ]] || {
+				echo "ERROR: Refusing symlink or non-directory in AGENT_TEMP_DIR: $seg" >&2
+				exit 1
+			}
+			cd -P -- "$seg" || exit 1
+			post_temp="$post_temp/$seg"
+			[[ "$(pwd -P)" == "$post_temp" ]] || exit 1
+		done
+	fi
+	[[ "$post_temp" == "$AGENT_TEMP_DIR" ]] || exit 1
+) || exit 1
+
+export AGENT_TEMP_DIR
+export TEMP="$AGENT_TEMP_DIR"
+export TMP="$AGENT_TEMP_DIR"
+export TMPDIR="$AGENT_TEMP_DIR"
+
+GIT_CEILING_DIRECTORIES="${GIT_CEILING_DIRECTORIES:-}"
+append_git_ceiling() {
+	local value="$1"
+	[[ -n "$value" ]] || return 0
+	if [[ -z "$GIT_CEILING_DIRECTORIES" ]]; then
+		GIT_CEILING_DIRECTORIES="$value"
+		return 0
+	fi
+	case "${CEILING_SEP}${GIT_CEILING_DIRECTORIES}${CEILING_SEP}" in
+		*"${CEILING_SEP}${value}${CEILING_SEP}"*) return 0 ;;
+	esac
+	GIT_CEILING_DIRECTORIES="${GIT_CEILING_DIRECTORIES}${CEILING_SEP}${value}"
+}
+
+append_git_ceiling "$AGENT_TEMP_DIR"
+if [[ "$CEILING_ROOT" != "$REPO_ROOT" ]]; then
+	append_git_ceiling "${CEILING_ROOT}/${AGENT_TEMP_DIR#"$REPO_ROOT"/}"
+	if command -v cygpath >/dev/null 2>&1; then
+		cyg_temp="$(cygpath -ml "$AGENT_TEMP_DIR" 2>/dev/null || true)"
+		[[ -z "$cyg_temp" ]] || append_git_ceiling "$cyg_temp"
+	fi
+fi
+export GIT_CEILING_DIRECTORIES
+
 # ── GitHub Copilot CLI ──────────────────────────────────────────────────────
 # This script does NOT install or refresh agents from a global source.
-# Auto-MergeInstall / Auto-Tune should come from the workspace-owned harness
-# and GSD distribution. Any client-level global copy is legacy compatibility
-# state and can shadow newer workspace-owned agents; update through the local
-# tuner.
+# Auto-MergeInstall / Auto-Tune should come from this workspace's installed
+# `.github/agents/` content and the workspace-local GSD distribution. Any
+# client-level global copy is legacy compatibility state and can shadow newer
+# workspace-owned agents; update the workspace through its local tuner.
 #
 # COPILOT_HOME/ENGRAM_DATA_DIR redirect AI-tool state to workspace-local
 # hidden directories so agent memories, checkpoints, and database files are
@@ -99,12 +345,12 @@ elif [[ ! -x "$copilot_exe" ]]; then
 fi
 
 # Sidecar syncs -- derived at install time from the capability packs enabled
-# for this workspace (backlogit/agent-engram/kbdb).
+# for this workspace (backlogit/agent-engram).
 enabled_sidecars=("backlogit" "engram")
 
 _sidecar_enabled() {
 	local name="$1"
-	for s in "${enabled_sidecars[@]:-}"; do
+	for s in ${enabled_sidecars[@]+"${enabled_sidecars[@]}"}; do
 		[[ "$s" == "$name" ]] && return 0
 	done
 	return 1
@@ -124,26 +370,15 @@ if _sidecar_enabled "engram" && command -v engram >/dev/null 2>&1; then
 	fi
 fi
 
-# NOTE: kbdb deliberately has NO startup step here.
-#
-# kbdb is used inside a workspace in a strictly READ-ONLY manner and
-# NEVER indexes a workspace. It serves corpora that were curated and ingested
-# in advance, out of band; `kbdb sync` against this repository is a
-# forbidden operation (see the NON-NEGOTIABLE Workspace Usage Rule in
-# .github/instructions/kbdb.instructions.md).
-#
-# The upstream start.sh template emits a `kbdb sync` branch guarded by
-# _sidecar_enabled "kbdb". That branch is removed rather than merely
-# left unreachable via enabled_sidecars, so that re-enabling the sidecar (or a
-# re-render that resolves the enabled pack correctly) cannot silently reactivate
-# workspace ingestion. The MCP server is launched read-only from .mcp.json
-# (`serve --read-only`); no launcher-side sync step is wanted.
+# KBDB is read-only MCP in this workspace. Do not add a startup indexing or
+# synchronization branch; the mandatory boundary is defined in
+# .github/instructions/kbdb.instructions.md.
 
 # ai_tools.copilot_cli.args from .gsd/config.yaml -- extra arguments
 # always passed before the operator's own argv (e.g. ["--remote"]).
 copilot_arguments=()
 
-exec "$copilot_exe" "${copilot_arguments[@]:-}" "$@"
+exec "$copilot_exe" ${copilot_arguments[@]+"${copilot_arguments[@]}"} "$@"
 
 # ── Claude Code ─────────────────────────────────────────────────────────────
 # Uncomment to run Claude Code with workspace-local state directories.
@@ -158,4 +393,3 @@ exec "$copilot_exe" "${copilot_arguments[@]:-}" "$@"
 #
 # export OPENAI_API_KEY="$(cat .openai-token)"
 # codex
-
