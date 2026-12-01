@@ -1,0 +1,8 @@
+{
+  "exit_code": 5,
+  "finalizer": "wrapper",
+  "outcome": "postcondition_failed",
+  "run_id": "16b0c871b2ee83f6596b25eca55a3874",
+  "schema_version": 1,
+  "written_at": "2026-12-01T14:03:07.438769Z"
+}
