@@ -9,16 +9,20 @@ chunk_strategy: h1-h2-h3
 closure_status: READY_WITH_CONDITIONS
 compaction_status: done
 conditions:
-  - condition: "Protected installer WIP follow-up A188DB48 is captured for Stage triage"
+  - id: "A188DB48"
+    condition: "Protected installer WIP follow-up is captured for Stage triage"
     satisfied: true
     evidence: ".backlogit/stash.jsonl:A188DB48"
-  - condition: "Source-GSD task-finish graph follow-up FE6A8E5E is captured"
+  - id: "FE6A8E5E"
+    condition: "Source-GSD task-finish graph follow-up is captured"
     satisfied: true
     evidence: ".backlogit/stash.jsonl:FE6A8E5E"
-  - condition: "Checkpoint product-spec transfer follow-up F862798F is captured"
+  - id: "F862798F"
+    condition: "Checkpoint product-spec transfer follow-up is captured"
     satisfied: true
     evidence: ".backlogit/stash.jsonl:F862798F"
-  - condition: "Live backlog migration follow-up 90DA3F46 is captured and remains operator-gated"
+  - id: "90DA3F46"
+    condition: "Live backlog migration follow-up is captured and remains operator-gated"
     satisfied: true
     evidence: ".backlogit/stash.jsonl:90DA3F46"
 docline:
