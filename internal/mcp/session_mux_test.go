@@ -371,7 +371,7 @@ func TestU3_PerSessionNotificationAndCancellationIsolation(t *testing.T) {
 	require.Equal(t, b.id, second.session.SessionID())
 	require.True(t, first.session.Initialized())
 	require.True(t, second.session.Initialized())
-	var sender chan<- mcplib.JSONRPCNotification = first.session.NotificationChannel()
+	sender := first.session.NotificationChannel()
 	require.NotNil(t, sender, "initialized session needs a buffered notification channel")
 	require.Positive(t, cap(sender), "SDK notification delivery cannot require a synchronous receiver")
 	require.NoError(t, s.mcp.SendNotificationToClient(first.ctx, "notifications/u3-private", map[string]any{"owner": a.id}))

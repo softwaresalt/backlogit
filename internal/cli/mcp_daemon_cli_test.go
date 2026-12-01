@@ -28,11 +28,15 @@ func TestMain(m *testing.M) {
 	if root := os.Getenv(u3HelperRootEnv); root != "" {
 		release, err := AcquireMCPDaemonLock(context.Background(), root, false)
 		if err != nil {
-			os.Stderr.WriteString(err.Error() + "\n")
+			if _, writeErr := os.Stderr.WriteString(err.Error() + "\n"); writeErr != nil {
+				os.Exit(3)
+			}
 			os.Exit(2)
 		}
 		defer func() { _ = release() }()
-		os.Stdout.WriteString("ready\n")
+		if _, err := os.Stdout.WriteString("ready\n"); err != nil {
+			os.Exit(3)
+		}
 		buf := make([]byte, 1)
 		_, _ = os.Stdin.Read(buf)
 		return

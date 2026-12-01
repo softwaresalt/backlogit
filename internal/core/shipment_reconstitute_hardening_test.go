@@ -32,11 +32,12 @@ func TestU1f_ExecuteReconstitutionPreliminaryPlanReadsUnderCanonicalLocks(t *tes
 			artifact, _, err := parseFile(path)
 			require.NoError(parent, err)
 			require.Equal(parent, item, artifact.ID)
-			if item == fx.source.ID {
+			switch item {
+			case fx.source.ID:
 				require.Equal(parent, "shipment", artifact.ArtifactType)
-			} else if item == fx.feature.ID {
+			case fx.feature.ID:
 				require.Equal(parent, "feature", artifact.ArtifactType)
-			} else {
+			default:
 				require.Equal(parent, "task", artifact.ArtifactType)
 				require.Equal(parent, fx.feature.ID, artifact.ParentID)
 			}

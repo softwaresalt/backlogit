@@ -141,7 +141,7 @@ func ReadWorkspaceFile(root, rel string, max int) ([]byte, error) {
 
 // readRegularUnder reads a bounded regular file at the already validated
 // components parts beneath root; what names the file kind in errors.
-func readRegularUnder(root string, parts []string, max int, what string) ([]byte, error) {
+func readRegularUnder(root string, parts []string, max int, what string) (data []byte, retErr error) {
 	if root == "" {
 		return nil, fmt.Errorf("evidencedag: %s root is required", what)
 	}
@@ -157,7 +157,11 @@ func readRegularUnder(root string, parts []string, max int, what string) ([]byte
 	if err != nil {
 		return nil, fmt.Errorf("evidencedag: open %s root: %w", what, err)
 	}
-	defer r.Close()
+	defer func() {
+		if closeErr := r.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("evidencedag: close %s root: %w", what, closeErr))
+		}
+	}()
 
 	var leaf fs.FileInfo
 	for i := range parts {
@@ -182,7 +186,11 @@ func readRegularUnder(root string, parts []string, max int, what string) ([]byte
 	if err != nil {
 		return nil, fmt.Errorf("evidencedag: open %s file: %w", what, err)
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("evidencedag: close %s file: %w", what, closeErr))
+		}
+	}()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(leaf, fi) {
 		return nil, fmt.Errorf("evidencedag: %s file is not a regular file", what)

@@ -123,7 +123,11 @@ func TestU175_001_BaselineEol(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open frozen path list: %v", err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Errorf("close frozen path list: %v", err)
+		}
+	}()
 
 	var badExt, notLF []string
 	listed := 0

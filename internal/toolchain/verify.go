@@ -955,7 +955,10 @@ func validateMCPConfigPinning(rootPath, configPath string, m *ToolchainManifest)
 			}
 			if !hasEntry {
 				for _, c := range value {
-					if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+					if (c < 'a' || c > 'z') &&
+						(c < 'A' || c > 'Z') &&
+						(c < '0' || c > '9') &&
+						c != '_' && c != '-' {
 						bad = true
 					}
 				}
