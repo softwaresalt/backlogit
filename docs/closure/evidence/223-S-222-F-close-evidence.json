@@ -1,0 +1,256 @@
+{
+  "captured_at": "2026-12-01T14:02:45.919471Z",
+  "classifier_verdict": "CASCADE",
+  "closure_mode": "in_branch",
+  "completed_at": "2026-12-01T14:03:07.419351Z",
+  "engine_verdict": "UNVERIFIED",
+  "feature_id": "222-F",
+  "last_code_affecting_head": "63c65abc39a4db289bcdc8ec7c3fc1595c75c633",
+  "merge_commit_sha": null,
+  "mutation_state": "indeterminate",
+  "phase": "post_close",
+  "post_close": {
+    "failures": [
+      "close shipment (C:\\Source\\GitHub\\backlogit\\.bin\\backlogit.exe move 223-S --status shipped) exited 9: time=2026-12-01T06:03:07.356-08:00 level=INFO msg=\"INFO config loaded package=config workspace=C:\\\\Source\\\\GitHub\\\\backlogit\\\\.backlogit\"\ntime=2026-12-01T06:03:07.386-08:00 level=INFO msg=\"workspace initialized\" storage_root=C:\\Source\\GitHub\\backlogit\\.backlogit auto_recover=true duration_ms=32\nmove shipment 223-S to shipped via generic path: backlogit: shipment must be shipped via ShipShipment, not a direct status update\n"
+    ],
+    "postcondition_verdict": "fail"
+  },
+  "pre_close": {
+    "authorize_validity_seconds": 120,
+    "authorize_window_seconds": 180,
+    "captured_at": "2026-12-01T14:02:45.919471Z",
+    "classifier_verdict": "CASCADE",
+    "close_path_selection": {
+      "classifier_verdict": "CASCADE",
+      "engine_verdict": "UNVERIFIED",
+      "reason_code": "ENGINE_SEMANTICS_UNVERIFIED",
+      "selected_close_path": "safe_close"
+    },
+    "deliberation_plan": {
+      "applied_count": 0,
+      "dry_run": true,
+      "entries": [],
+      "missing_count": 0,
+      "noop_count": 0,
+      "schema_version": "1.0.0",
+      "shipment_id": "223-S"
+    },
+    "engine_semantics": {
+      "commit": "",
+      "engine_verdict": "UNVERIFIED",
+      "minor_line": "",
+      "probe_surface": "cli",
+      "reason_code": "ENGINE_SEMANTICS_UNVERIFIED",
+      "verified_minor_lines": [],
+      "version": ""
+    },
+    "engine_simulation": {
+      "archive_resident_done": [
+        "222.001-T",
+        "222.002-T",
+        "222.003-T",
+        "222.004-T",
+        "222.005-T",
+        "222.006-T"
+      ],
+      "expanded_children_checked": [],
+      "ignored_dependency_links": [],
+      "inert_already_archived": [],
+      "inert_non_cascade_status": [
+        "222-F"
+      ],
+      "shipment_id": "223-S",
+      "would_mutate_items": [
+        "222.001-T",
+        "222.002-T",
+        "222.003-T",
+        "222.004-T",
+        "222.005-T",
+        "222.006-T"
+      ]
+    },
+    "linked_deliberation_disposition": {
+      "applied_count": 0,
+      "dry_run": true,
+      "entries": [],
+      "missing_count": 0,
+      "noop_count": 0,
+      "schema_version": "1.0.0",
+      "shipment_id": "223-S"
+    },
+    "manifest_members": [
+      {
+        "archived_status": null,
+        "item_id": "222-F",
+        "location": "queue",
+        "sha256": "e1906726f55692b2b7d96c311ec147aa9ec9ed40dde1f6834007d773d83fe3e0",
+        "status": "active"
+      },
+      {
+        "archived_status": null,
+        "item_id": "222.001-T",
+        "location": "archive",
+        "sha256": "668b78aede2967921575678d7c3f11725dcbdb1722248b66c8d2e3bc0f68da2c",
+        "status": "done"
+      },
+      {
+        "archived_status": null,
+        "item_id": "222.002-T",
+        "location": "archive",
+        "sha256": "0432f30049efe09e77d723335e115089b7ef4a7b9115abc643fe3aa976065086",
+        "status": "done"
+      },
+      {
+        "archived_status": null,
+        "item_id": "222.003-T",
+        "location": "archive",
+        "sha256": "82a145697f1772b962d16e5c1b96e7f5166b5590c2f739aabe7cfa8980ed327a",
+        "status": "done"
+      },
+      {
+        "archived_status": null,
+        "item_id": "222.004-T",
+        "location": "archive",
+        "sha256": "cdd05442d63d649acfdcc94e1f51170936c449dfd69cbd76b186308690aa230b",
+        "status": "done"
+      },
+      {
+        "archived_status": null,
+        "item_id": "222.005-T",
+        "location": "archive",
+        "sha256": "f64b062d3569cfc2db50d6e259a941fcf688e3337bd3f6c1190aa71279ac1f9c",
+        "status": "done"
+      },
+      {
+        "archived_status": null,
+        "item_id": "222.006-T",
+        "location": "archive",
+        "sha256": "91bd130b67b2ba0cf7b297a6940fa9b7fd8c74ec6b7f44268bffd1a549f73e46",
+        "status": "done"
+      }
+    ],
+    "observation_set": [],
+    "out_of_manifest_descendants": [],
+    "pre_classification": {
+      "all_reason_codes": [
+        "ELIGIBLE_CASCADE_SHIP"
+      ],
+      "diagnostics": [],
+      "eligible_for_cascade_ship": true,
+      "linked_deliberation_ids": [],
+      "manifest_item_ids": [
+        "222-F",
+        "222.001-T",
+        "222.002-T",
+        "222.003-T",
+        "222.004-T",
+        "222.005-T",
+        "222.006-T"
+      ],
+      "members": [
+        {
+          "archived_status": null,
+          "artifact_type": "feature",
+          "blocking_reasons": [],
+          "children": [],
+          "engine_inert": true,
+          "item_id": "222-F",
+          "location": "queue",
+          "parent_id": null,
+          "status": "active"
+        },
+        {
+          "archived_status": null,
+          "artifact_type": "task",
+          "blocking_reasons": [],
+          "children": [],
+          "engine_inert": true,
+          "item_id": "222.001-T",
+          "location": "archive",
+          "parent_id": "222-F",
+          "status": "done"
+        },
+        {
+          "archived_status": null,
+          "artifact_type": "task",
+          "blocking_reasons": [],
+          "children": [],
+          "engine_inert": true,
+          "item_id": "222.002-T",
+          "location": "archive",
+          "parent_id": "222-F",
+          "status": "done"
+        },
+        {
+          "archived_status": null,
+          "artifact_type": "task",
+          "blocking_reasons": [],
+          "children": [],
+          "engine_inert": true,
+          "item_id": "222.003-T",
+          "location": "archive",
+          "parent_id": "222-F",
+          "status": "done"
+        },
+        {
+          "archived_status": null,
+          "artifact_type": "task",
+          "blocking_reasons": [],
+          "children": [],
+          "engine_inert": true,
+          "item_id": "222.004-T",
+          "location": "archive",
+          "parent_id": "222-F",
+          "status": "done"
+        },
+        {
+          "archived_status": null,
+          "artifact_type": "task",
+          "blocking_reasons": [],
+          "children": [],
+          "engine_inert": true,
+          "item_id": "222.005-T",
+          "location": "archive",
+          "parent_id": "222-F",
+          "status": "done"
+        },
+        {
+          "archived_status": null,
+          "artifact_type": "task",
+          "blocking_reasons": [],
+          "children": [],
+          "engine_inert": true,
+          "item_id": "222.006-T",
+          "location": "archive",
+          "parent_id": "222-F",
+          "status": "done"
+        }
+      ],
+      "out_of_manifest_descendant_ids": [],
+      "qualifying_feature_ids": [
+        "222-F"
+      ],
+      "reason_code": "ELIGIBLE_CASCADE_SHIP",
+      "recommended_closure_path": "cascade_ship_shipment",
+      "schema_version": "1.0.0",
+      "shipment_archived_status": null,
+      "shipment_id": "223-S",
+      "shipment_location": "queue",
+      "shipment_status": "active",
+      "summary": "Shipment 223-S is in queue/ with status=\"active\" while all 7 manifest member(s) are engine-inert; P-015 narrow backlogit_ship_shipment exception is eligible.",
+      "unsafe_extra_live_children": []
+    },
+    "qualifying_feature_ids": [
+      "222-F"
+    ],
+    "recommended_timeout_budget": 1740
+  },
+  "run_id": "16b0c871b2ee83f6596b25eca55a3874",
+  "schema_version": 1,
+  "selected_close_path": "safe_close",
+  "shipment_id": "223-S",
+  "tool": {
+    "binary_path": "C:\\Source\\GitHub\\backlogit\\.bin\\backlogit.exe",
+    "binary_sha256": "bb29cf50a0a8846f98f4cd707feb5a85dfe7e24ad255f199ef5041cb291d32c4"
+  }
+}
