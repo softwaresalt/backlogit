@@ -1,0 +1,101 @@
+---
+title: "223-S / 222-F post-merge closure"
+description: "Post-merge operational closure and releasability evidence for Shipment 223-S (Feature 222-F)."
+doc_type: closure
+source: docs/closure/223-S-222-F-post-merge-closure.md
+ingested_at: "2026-12-01T17:15:00Z"
+schema_version: "1.0"
+chunk_strategy: h1-h2-h3
+closure_status: READY
+compaction_status: done
+docline:
+  shipment_id: 223-S
+  feature_id: 222-F
+  merge_commit: bd30d69d9e1da1bbe5c4816aee3022d25c8770c7
+  close_path: safe-close
+  close_evidence: docs/closure/evidence/223-S-222-F-close-evidence.json
+  closure_status: READY
+  compaction_status: done
+---
+
+# 223-S / 222-F post-merge closure
+
+## Release and governed scope
+
+Implementation PR [#676](https://github.com/softwaresalt/backlogit/pull/676)
+reached `READY_WITH_FOLLOWUPS` at reviewed implementation HEAD
+`53804d72c7d1d17931d14e474c3d3ac4db11e1d0` with `P0=0, P1=0`.
+All Phase-1 CI checks passed, Copilot resolved all three review threads, and
+P-018 passed with zero unresolved findings. The PR merged with a merge commit
+and no admin fallback.
+
+The confirmed implementation merge is
+`bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`. Its first parent is the prior
+`main` baseline `4c972d12d48d3b6f1c2ec9e511719db0547d7257`; its second parent
+is the reviewed implementation HEAD. Local `main` was fetched and synchronized
+with `origin/main` by fast-forward to the merge commit before post-merge
+closure work began.
+
+The installed close-bundle binary attempted a generic shipment status move
+during pre-merge closure and correctly failed. That attempt was treated as a
+tool-ordering defect, not shipment evidence. After merge, Ship used the
+governed `backlogit shipment ship` / `ShipShipment` path with the confirmed
+merge proof. The operation archived `222-F` and `223-S`, returned no IDs, and
+recorded the merge commit on both released artifacts.
+
+Feature and task archive state is terminal for `222-F` and
+`222.001-T` through `222.006-T`. The shipment terminal status is `archived`,
+and its `archived_status` is `shipped`.
+
+## Verification and releasability
+
+| Gate | Result |
+| --- | --- |
+| Implementation CI | All 8 checks passed |
+| Local review | `READY_WITH_FOLLOWUPS`; `P0=0`, `P1=0` |
+| Copilot review | PASS; 3 resolved, 0 unresolved |
+| GolangCI v2.13.2 | 0 issues |
+| `go vet ./...` | PASS |
+| Focused U1-U6 tests | PASS |
+| `gsd verify-workspace` | Zero blockers, strict blockers, and unresolved results |
+| Merge strategy | Merge commit; no admin fallback |
+| Governed archive close | PASS; merge proof recorded |
+
+The runtime profile declares no runtime validation surfaces and does not
+require additional deployment probes. Releasability is `READY_WITH_CONDITIONS`
+only because deferred non-shipment work remains visible; the implementation
+itself has complete CI and review evidence.
+
+## Monitoring, owner, and rollback
+
+* **Owner**: Ship owns release closure; Stage owns follow-up triage.
+* **Validation window**: Immediate post-merge CI, CLI, lint, and docs checks.
+* **Healthy signals**: Main remains at the merge commit, CLI builds and tests
+  pass, docs lint remains clean, and no unresolved Copilot threads appear.
+* **Rollback trigger**: A reproduced regression in CLI startup, manifest
+  verification, carry-forward validation, or reviewed helper behavior.
+* **Rollback**: Open a separately approved revert of merge
+  `bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`; do not rewrite release or
+  backlog history.
+
+## Follow-ups and scope boundaries
+
+* `A188DB48`: reconcile protected foreign installer WIP references from
+  `grill-me` to `gsd-interview-me` in a separate Stage-owned work unit.
+* The source-GSD task-finish cumulative graph defect remains external.
+* The historical checkpoint schema compatibility product specification remains
+  a pending transfer artifact for the Orchestrator.
+* Live `.backlogit` to `.backlog` migration remains excluded and operator-gated.
+
+No foreign WIP, runtime receipts, test graphs, `.kbdb` state, archive
+checkpoint bytes, or checkpoint policy was added to the implementation or
+closure PR.
+
+## P-020 compaction
+
+`gsd compact-context --check --format toon` ran with `target: all`.
+It reported `candidates_found: true`, 76 historical closure candidates,
+771 files, and 9,730,925 total bytes. Per the non-destructive closure contract,
+no `docs/archive/` move or compaction mutation was performed without separate
+approval. `compaction_status` is `done`, representing completion of the
+threshold assessment rather than archival mutation.
