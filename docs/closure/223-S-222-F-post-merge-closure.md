@@ -6,15 +6,28 @@ source: docs/closure/223-S-222-F-post-merge-closure.md
 ingested_at: "2026-12-01T17:15:00Z"
 schema_version: "1.0"
 chunk_strategy: h1-h2-h3
-closure_status: READY
+closure_status: READY_WITH_CONDITIONS
 compaction_status: done
+conditions:
+  - condition: "Protected installer WIP follow-up A188DB48 is captured for Stage triage"
+    satisfied: true
+    evidence: ".backlogit/stash.jsonl:A188DB48"
+  - condition: "Source-GSD task-finish graph follow-up FE6A8E5E is captured"
+    satisfied: true
+    evidence: ".backlogit/stash.jsonl:FE6A8E5E"
+  - condition: "Checkpoint product-spec transfer follow-up F862798F is captured"
+    satisfied: true
+    evidence: ".backlogit/stash.jsonl:F862798F"
+  - condition: "Live backlog migration follow-up 90DA3F46 is captured and remains operator-gated"
+    satisfied: true
+    evidence: ".backlogit/stash.jsonl:90DA3F46"
 docline:
   shipment_id: 223-S
   feature_id: 222-F
   merge_commit: bd30d69d9e1da1bbe5c4816aee3022d25c8770c7
   close_path: shipment-ship
   close_evidence: docs/closure/evidence/223-S-222-F-ship-evidence.json
-  closure_status: READY
+  closure_status: READY_WITH_CONDITIONS
   compaction_status: done
 ---
 
@@ -56,6 +69,10 @@ The pre-merge partial close had already archived `222-F` and
 `222.001-T` through `222.006-T`. The post-merge ShipShipment operation
 reconciled that state, archived `223-S`, and recorded merge proof. Final
 shipment storage status is `archived`, and its `archived_status` is `shipped`.
+The operator's shipment-scoped authority is durably recorded in
+`.backlogit/logs/223-S.jsonl` as
+`OPERATOR_POST_MERGE_SHIPSHIP_AUTHORIZED_223S`, bound to merge proof
+`bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`.
 The close path is the direct governed `backlogit shipment ship` operation, used
 under the operator's explicit post-merge correction after close-bundle's
 pre-merge ordering defect. It is not represented as a safe-close or
@@ -91,10 +108,12 @@ migration follow-ups; those conditions do not block this release.
   pass, docs lint remains clean, and no unresolved Copilot threads appear.
 * **Rollback trigger**: A reproduced regression in CLI startup, manifest
   verification, carry-forward validation, or reviewed helper behavior.
-* **Rollback**: Open a separately approved implementation-only revert of merge
-  `bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`. Verify that `.backlogit/`,
-  archived release state, checkpoint bytes, and foreign WIP remain byte
-  unchanged before staging the revert; do not rewrite release history.
+* **Rollback**: Run an operator-approved
+  `git revert -n -m 1 bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`. Before
+  staging, require `git diff --name-only` to remain outside `.backlogit/`,
+  `docs/closure/`, `.gsd/`, archived checkpoint paths, and all five foreign
+  WIP paths. Any overlap halts the revert; release and backlog history are
+  never rewritten.
 
 ## Follow-ups and scope boundaries
 
