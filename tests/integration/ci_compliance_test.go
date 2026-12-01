@@ -282,7 +282,7 @@ func TestGolangCILintConfigCompatibility(t *testing.T) {
 	ciPath, _, _ := workflowPaths(t)
 	workflow := readCIWorkflow(t, ciPath)
 	lintStep := findStep(t, workflow.Jobs["test"], "Lint")
-	assert.Contains(t, lintStep.Uses, "golangci/golangci-lint-action@")
+	assert.Equal(t, "golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893", lintStep.Uses)
 	assert.Equal(t, "v2.13.2", requireYAMLString(t, lintStep.With["version"], "lint action version"))
 	assert.Equal(t, "goinstall", requireYAMLString(t, lintStep.With["install-mode"], "lint action install mode"))
 }
