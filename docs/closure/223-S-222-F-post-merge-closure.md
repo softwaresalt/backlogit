@@ -13,7 +13,7 @@ docline:
   feature_id: 222-F
   merge_commit: bd30d69d9e1da1bbe5c4816aee3022d25c8770c7
   close_path: safe-close
-  close_evidence: docs/closure/evidence/223-S-222-F-close-evidence.json
+  close_evidence: docs/closure/evidence/223-S-222-F-ship-evidence.json
   closure_status: READY
   compaction_status: done
 ---
@@ -37,15 +37,20 @@ with `origin/main` by fast-forward to the merge commit before post-merge
 closure work began.
 
 The installed close-bundle binary attempted a generic shipment status move
-during pre-merge closure and correctly failed. That attempt was treated as a
-tool-ordering defect, not shipment evidence. After merge, Ship used the
-governed `backlogit shipment ship` / `ShipShipment` path with the confirmed
-merge proof. The operation archived `222-F` and `223-S`, returned no IDs, and
-recorded the merge commit on both released artifacts.
+during pre-merge closure and correctly failed. That preliminary attempt and
+its failed journal remain preserved in
+`223-S-222-F-close-evidence.json` only as superseded diagnostic history; they
+are not current close proof. After merge, Ship used the governed
+`backlogit shipment ship` / `ShipShipment` path with the confirmed merge proof.
+The canonical successful evidence is
+[223-S ship evidence](evidence/223-S-222-F-ship-evidence.json). The operation
+reported `shipment_status: shipped`, `archived_ids: [222-F, 223-S]`, and no
+returned IDs, then recorded the merge commit on the released artifacts.
 
-Feature and task archive state is terminal for `222-F` and
-`222.001-T` through `222.006-T`. The shipment terminal status is `archived`,
-and its `archived_status` is `shipped`.
+The pre-merge partial close had already archived `222-F` and
+`222.001-T` through `222.006-T`. The post-merge ShipShipment operation
+reconciled that state, archived `223-S`, and recorded merge proof. Final
+shipment storage status is `archived`, and its `archived_status` is `shipped`.
 
 ## Verification and releasability
 
