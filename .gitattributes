@@ -3,6 +3,11 @@
 # handling deterministic and repo-controlled rather than dependent on each
 # contributor's core.autocrlf setting, preventing spurious CRLF/LF churn.
 * text=auto
+.golangci.yml text eol=lf
+.gsd/carry-forward.yaml text eol=lf
+.gsd/tuning-reports/2026-11-30-tuning-report.md text eol=lf
+docs/decisions/2026-11-30-legacy-backlogit-root-dry-run-review.md text eol=lf
+docs/memory/2026-11-30/2026-11-30-tune-harness-proposal-memory.md text eol=lf
 internal/faultline/testdata/parity_v1.golden.json text eol=lf
 *.go eol=lf
 *.json eol=lf

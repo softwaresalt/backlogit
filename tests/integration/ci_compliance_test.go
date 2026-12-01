@@ -257,7 +257,7 @@ func TestGolangCILintConfigCompatibility(t *testing.T) {
 	assert.Equal(t, "5m", config.Run.Timeout)
 	assert.Equal(t, "readonly", config.Run.ModulesDownloadMode)
 	assert.Equal(t, "none", config.Linters.Default)
-	assert.ElementsMatch(t, []string{"govet", "ineffassign", "unused"}, config.Linters.Enable)
+	assert.ElementsMatch(t, []string{"errcheck", "govet", "ineffassign", "staticcheck", "unused"}, config.Linters.Enable)
 	assert.Equal(t, []string{"^references/"}, config.Linters.Exclusions.Paths)
 
 	executable := "golangci-lint"
@@ -285,6 +285,40 @@ func TestGolangCILintConfigCompatibility(t *testing.T) {
 	assert.Equal(t, "golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893", lintStep.Uses)
 	assert.Equal(t, "v2.13.2", requireYAMLString(t, lintStep.With["version"], "lint action version"))
 	assert.Equal(t, "goinstall", requireYAMLString(t, lintStep.With["install-mode"], "lint action install mode"))
+}
+
+func TestGitAttributesPathSpecificLFRules(t *testing.T) {
+	root := findRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, ".gitattributes"))
+	require.NoError(t, err)
+
+	expected := []string{
+		".golangci.yml text eol=lf",
+		".gsd/carry-forward.yaml text eol=lf",
+		".gsd/tuning-reports/2026-11-30-tuning-report.md text eol=lf",
+		"docs/decisions/2026-11-30-legacy-backlogit-root-dry-run-review.md text eol=lf",
+		"docs/memory/2026-11-30/2026-11-30-tune-harness-proposal-memory.md text eol=lf",
+	}
+
+	var actual []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		pattern := fields[0]
+		relevant := pattern == ".golangci.yml" ||
+			strings.HasPrefix(pattern, ".gsd/") ||
+			strings.HasPrefix(pattern, "docs/") ||
+			strings.HasSuffix(pattern, ".yml") ||
+			strings.HasSuffix(pattern, ".yaml") ||
+			strings.HasSuffix(pattern, ".md")
+		if relevant && strings.Contains(line, "eol=lf") {
+			actual = append(actual, line)
+		}
+	}
+
+	assert.ElementsMatch(t, expected, actual)
 }
 
 // --- F013.T001.ST001: Tag trigger uses glob, not regex ---
