@@ -492,10 +492,17 @@ artifacts:
   - path: "start.sh"
     primitive: 6
     template: "templates/scripts/start.sh.tmpl"
-    checksum: "8383a24888c40efec1b67647e7f7c367fe55a3dc7ec063d2280b4bd8cadacf2b"
-    drift_reason: "GSD 1.6.0 operator-reviewed TUNE-002/TUNE-003 reconciliation. The upstream 1.6.0 template's final exec now uses the set -u-safe \"${copilot_arguments[@]:-}\" expansion, but the workspace-owned launcher was retained with LF line endings and explicit local containment guards. Copilot review fix (PR #400): the template emits a KBDB sync branch guarded by _sidecar_enabled. KBDB is read-only inside a workspace and NEVER indexes one, so that branch remains removed outright rather than merely unreachable. Do not auto-revert."
+    checksum: "efa8da0e9b9f1f4783c84a0bd765b7bc3ccafcaf10f625286285aa6d40578982"
+    drift_reason: "GSD 1.6.0 operator-reviewed TUNE-002/TUNE-003 reconciliation. The upstream 1.6.0 template's final exec uses the set -u-safe empty-array expansion, but the workspace-owned launcher retains LF line endings, explicit inherited-state containment, symlink rejection, and trusted executable resolution. Copilot review fix (PR #400): the template emits a KBDB sync branch guarded by _sidecar_enabled. KBDB is read-only inside a workspace and NEVER indexes one, so that branch remains removed outright rather than merely unreachable. Do not auto-revert."
     drift_allowed: true
     note: "Reconciled 2026-11-30 under TUNE-002/TUNE-003. LF line endings; sidecars rendered as (\"backlogit\" \"engram\"). GSD 1.6.0 fixed the upstream empty-array expansion, while the 2026-08-31 PR #400 KBDB read-only boundary and the workspace's path-containment customizations remain operator-approved. Do not auto-revert."
+  - path: "start.ps1"
+    primitive: 6
+    template: "templates/scripts/start.ps1.tmpl"
+    checksum: "6183a6a577bce47428fa03daa5890530a6a11c811e72516c6136ac284768a6d0"
+    drift_reason: "2026-11-30 local 223-S P1 remediation: start.ps1 is manifest governed alongside start.sh, validates inherited COPILOT_HOME and ENGRAM_DATA_DIR containment and symlink/reparse ancestry, and resolves gh and Copilot through a trusted executable in workspace .bin or the original PATH while preserving safe explicit Copilot overrides. Do not auto-revert."
+    drift_allowed: true
+    note: "PowerShell launcher remains LF/BOM-free and preserves direct same-host launch, workspace-local sidecars, KBDB read-only startup, and explicit safe Copilot overrides."
   - path: ".github/skills/browser-automation/SKILL.md"
     primitive: 10
     template: "templates/skills/browser-automation/SKILL.md.tmpl"

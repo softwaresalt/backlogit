@@ -74,6 +74,155 @@ fi
 
 script_dir="$physical_dir"
 REPO_ROOT="$script_dir"
+trusted_path="${PATH:-}"
+
+resolve_contained_state_directory() {
+	local variable_name="$1"
+	local raw_value="$2"
+	local default_value="$3"
+	local rel_value=""
+	local candidate=""
+	local old_ifs=""
+	local segment=""
+	local segment_fold=""
+	local rebased="$REPO_ROOT"
+	local raw_segments=()
+
+	[[ -n "$raw_value" ]] || raw_value="$default_value"
+	raw_value="${raw_value%$'\r'}"
+	raw_value="${raw_value//\\//}"
+	while [[ "$raw_value" == *//* ]]; do raw_value="${raw_value//\/\//\/}"; done
+	while [[ "$raw_value" != "/" && "$raw_value" == */ ]]; do raw_value="${raw_value%/}"; done
+
+	if [[ "$raw_value" =~ [[:cntrl:]] || "$raw_value" == *";"* || "$raw_value" == *"*"* ||
+		"$raw_value" == *"?"* || "$raw_value" == *"["* || "$raw_value" == *"|"* ||
+		"$raw_value" == *"<"* || "$raw_value" == *">"* || "$raw_value" == *"\""* ]]; then
+		echo "ERROR: Refusing invalid $variable_name path: $raw_value" >&2
+		return 1
+	fi
+
+	if [[ "$CEILING_ROOT" != "$REPO_ROOT" && "$raw_value" == "$CEILING_ROOT/"* ]]; then
+		raw_value="$REPO_ROOT/${raw_value#"$CEILING_ROOT"/}"
+	fi
+	if [[ "$raw_value" == "$REPO_ROOT"/* ]]; then
+		rel_value="${raw_value#"$REPO_ROOT"/}"
+	elif [[ "$raw_value" == /* || "$raw_value" =~ ^[A-Za-z]:/ ]]; then
+		echo "ERROR: Refusing $variable_name outside workspace: $raw_value" >&2
+		return 1
+	else
+		rel_value="$raw_value"
+	fi
+
+	[[ -n "$rel_value" ]] || {
+		echo "ERROR: Refusing $variable_name at the workspace root." >&2
+		return 1
+	}
+	old_ifs="$IFS"
+	IFS='/' read -r -a raw_segments <<< "$rel_value"
+	IFS="$old_ifs"
+	for segment in "${raw_segments[@]}"; do
+		segment_fold="$(printf '%s' "$segment" | tr '[:upper:]' '[:lower:]')"
+		[[ -n "$segment" && "$segment" != "." && "$segment" != ".." && "$segment_fold" != ".git" ]] || {
+			echo "ERROR: Refusing invalid $variable_name component: $segment" >&2
+			return 1
+		}
+		rebased="$rebased/$segment"
+		if [[ -L "$rebased" || ( -e "$rebased" && ! -d "$rebased" ) ]]; then
+			echo "ERROR: Refusing symlink or non-directory in $variable_name: $rebased" >&2
+			return 1
+		fi
+	done
+	candidate="$rebased"
+	(
+		cd -P -- "$REPO_ROOT" || exit 1
+		[[ "$(pwd -P)" == "$REPO_ROOT" ]] || exit 1
+		for segment in "${raw_segments[@]}"; do
+			if [[ ! -e "$segment" ]]; then
+				mkdir -- "$segment" 2>/dev/null || exit 1
+			fi
+			[[ ! -L "$segment" && -d "$segment" ]] || exit 1
+			cd -P -- "$segment" || exit 1
+		done
+		[[ "$(pwd -P)" == "$candidate" ]] || exit 1
+	) || {
+		echo "ERROR: Unable to create $variable_name safely: $candidate" >&2
+		return 1
+	}
+	printf '%s\n' "$candidate"
+}
+
+resolve_trusted_executable() {
+	local requested="$1"
+	local label="$2"
+	local candidate=""
+	local resolved=""
+	local parent=""
+	local physical_parent=""
+	local normalized_candidate=""
+	local prefix="$REPO_ROOT"
+	local trusted_entry=""
+	local old_path_ifs="$IFS"
+	local trusted_entries=()
+	local suffix=""
+	local -a suffixes=("")
+
+	if [[ -z "$requested" ]]; then
+		return 1
+	fi
+	if [[ "$requested" != *"/"* && "$requested" != *"\\"* ]]; then
+		suffixes=("" ".exe")
+		for suffix in "${suffixes[@]}"; do
+			candidate="$REPO_ROOT/.bin/$requested$suffix"
+			if [[ -f "$candidate" && -x "$candidate" && ! -L "$candidate" ]]; then
+				resolved="$candidate"
+				break
+			fi
+		done
+		if [[ -z "$resolved" ]]; then
+			IFS=':' read -r -a trusted_entries <<< "$trusted_path"
+			for trusted_entry in "${trusted_entries[@]}"; do
+				[[ -n "$trusted_entry" ]] || continue
+				for suffix in "${suffixes[@]}"; do
+					candidate="$trusted_entry/$requested$suffix"
+					[[ -f "$candidate" && -x "$candidate" && ! -L "$candidate" ]] || continue
+					if [[ "$candidate" == "$REPO_ROOT/"* && "$candidate" != "$REPO_ROOT/.bin/"* ]]; then
+						continue
+					fi
+					resolved="$candidate"
+					break 2
+				done
+			done
+		fi
+	else
+		requested="${requested//\\//}"
+		while [[ "$requested" == ./* ]]; do requested="${requested#./}"; done
+		if [[ "$requested" == /* || "$requested" =~ ^[A-Za-z]:/ ]]; then
+			candidate="$requested"
+		else
+			candidate="$REPO_ROOT/$requested"
+		fi
+		resolved="$candidate"
+	fi
+	IFS="$old_path_ifs"
+
+	[[ -n "$resolved" && -f "$resolved" && -x "$resolved" && ! -L "$resolved" ]] || {
+		echo "ERROR: Unable to resolve trusted $label executable: $requested" >&2
+		return 1
+	}
+	parent="$(cd -P -- "$(dirname -- "$resolved")" 2>/dev/null && pwd -P)" || return 1
+	physical_parent="$parent/$(basename -- "$resolved")"
+	normalized_candidate="${resolved%/}"
+	[[ "$physical_parent" == "$normalized_candidate" ]] || {
+		echo "ERROR: Refusing symlinked $label executable path: $resolved" >&2
+		return 1
+	}
+	if [[ "$normalized_candidate" == "$prefix"/* &&
+		"$normalized_candidate" != "$REPO_ROOT/.bin/"* ]]; then
+		echo "ERROR: Refusing checkout-resolved $label executable: $normalized_candidate" >&2
+		return 1
+	fi
+	printf '%s\n' "$normalized_candidate"
+}
 
 # Anchor every child process to the workspace regardless of where this script
 # was invoked from (matches start.ps1.tmpl's Set-Location).
@@ -304,8 +453,10 @@ export GIT_CEILING_DIRECTORIES
 # COPILOT_HOME/ENGRAM_DATA_DIR redirect AI-tool state to workspace-local
 # hidden directories so agent memories, checkpoints, and database files are
 # git-visible and project-scoped rather than shared across all workspaces.
-export COPILOT_HOME="${COPILOT_HOME:-$script_dir/.copilot}"
-export ENGRAM_DATA_DIR="${ENGRAM_DATA_DIR:-$script_dir/.engram}"
+COPILOT_HOME="$(resolve_contained_state_directory "COPILOT_HOME" "${COPILOT_HOME:-}" ".copilot")"
+ENGRAM_DATA_DIR="$(resolve_contained_state_directory "ENGRAM_DATA_DIR" "${ENGRAM_DATA_DIR:-}" ".engram")"
+export COPILOT_HOME
+export ENGRAM_DATA_DIR
 export ENGRAM_WORKSPACE="$script_dir"
 
 # GitHub token resolution via `gh`. Non-fatal when `gh` is absent or failing --
@@ -313,12 +464,13 @@ export ENGRAM_WORKSPACE="$script_dir"
 # unguarded (always re-resolved when `gh` is available); GITHUB_TOKEN is
 # guarded (no-clobber) -- this asymmetry is intentional, matching each
 # variable's own conventional precedence.
-if command -v gh >/dev/null 2>&1; then
-	if gh_pat="$(gh auth token 2>/dev/null)"; then
+gh_exe="$(resolve_trusted_executable "gh" "gh" 2>/dev/null || true)"
+if [[ -n "$gh_exe" ]]; then
+	if gh_pat="$("$gh_exe" auth token 2>/dev/null)"; then
 		export GITHUB_PERSONAL_ACCESS_TOKEN="$gh_pat"
 	fi
 	if [[ -z "${GITHUB_TOKEN:-}" ]]; then
-		if gh_token="$(gh auth token 2>/dev/null)"; then
+		if gh_token="$("$gh_exe" auth token 2>/dev/null)"; then
 			export GITHUB_TOKEN="$gh_token"
 		fi
 	fi
@@ -335,14 +487,11 @@ if [[ -z "${COPILOT_EXE_PATH:-}" && -z "${COPILOT_EXE:-}" ]]; then
 	fi
 fi
 
-copilot_exe="${COPILOT_EXE_PATH:-${COPILOT_EXE:-copilot}}"
-
-if command -v "$copilot_exe" >/dev/null 2>&1; then
-	copilot_exe="$(command -v "$copilot_exe")"
-elif [[ ! -x "$copilot_exe" ]]; then
-	echo "Unable to locate Copilot CLI. Set COPILOT_EXE_PATH (or COPILOT_EXE for backward compatibility) or add 'copilot' to PATH." >&2
+copilot_exe_request="${COPILOT_EXE_PATH:-${COPILOT_EXE:-copilot}}"
+copilot_exe="$(resolve_trusted_executable "$copilot_exe_request" "Copilot CLI")" || {
+	echo "Unable to locate trusted Copilot CLI. Set COPILOT_EXE_PATH (or COPILOT_EXE for backward compatibility) to a trusted executable or add 'copilot' to PATH." >&2
 	exit 1
-fi
+}
 
 # Sidecar syncs -- derived at install time from the capability packs enabled
 # for this workspace (backlogit/agent-engram).

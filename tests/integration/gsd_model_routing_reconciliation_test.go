@@ -761,11 +761,24 @@ func TestU6_Tune20261130_ManifestChecksumAndIdentityReconciliation(t *testing.T)
 		assert.Equal(t, lfSHA256Hex(readGovernedSurface(t, repoRoot, interviewSkill)), entry.Checksum)
 	})
 
-	t.Run("start_sh_manifest_checksum_and_drift_reconciled", func(t *testing.T) {
-		entry, exists := artifactsByPath["start.sh"]
-		require.True(t, exists, "manifest must contain start.sh")
-		assert.NotEqual(t, "f1d3de53c2d105e93d9899cd29291ce7c101a87ce060b1c102507a2bdb3c359f", entry.Checksum)
-		assert.Equal(t, lfSHA256Hex(readGovernedSurface(t, repoRoot, "start.sh")), entry.Checksum)
+	t.Run("startup_launchers_manifest_checksum_and_drift_reconciled", func(t *testing.T) {
+		launchers := []struct {
+			path        string
+			oldChecksum string
+		}{
+			{path: "start.sh", oldChecksum: "f1d3de53c2d105e93d9899cd29291ce7c101a87ce060b1c102507a2bdb3c359f"},
+			{path: "start.ps1"},
+		}
+		for _, launcher := range launchers {
+			entry, exists := artifactsByPath[launcher.path]
+			require.True(t, exists, "manifest must contain %s", launcher.path)
+			if launcher.oldChecksum != "" {
+				assert.NotEqual(t, launcher.oldChecksum, entry.Checksum)
+			}
+			assert.Equal(t, lfSHA256Hex(readGovernedSurface(t, repoRoot, launcher.path)), entry.Checksum)
+		}
+
+		entry := artifactsByPath["start.sh"]
 		assert.True(t, entry.DriftAllowed)
 		assert.Contains(t, entry.DriftReason, "Do not auto-revert.")
 		assert.Contains(t, entry.DriftReason, "PR #400")
@@ -774,6 +787,12 @@ func TestU6_Tune20261130_ManifestChecksumAndIdentityReconciliation(t *testing.T)
 		assert.Contains(t, entry.DriftReason, "TUNE-003")
 		assert.Contains(t, entry.DriftReason, "KBDB")
 		assert.Contains(t, entry.Note, "read-only")
+
+		powerShellEntry := artifactsByPath["start.ps1"]
+		assert.True(t, powerShellEntry.DriftAllowed)
+		assert.Contains(t, powerShellEntry.DriftReason, "Do not auto-revert.")
+		assert.Contains(t, powerShellEntry.DriftReason, "trusted executable")
+		assert.Contains(t, powerShellEntry.DriftReason, "containment")
 	})
 
 	t.Run("tuning_history_preserved_hashes_and_baseline_helper_fail_closed", func(t *testing.T) {
@@ -817,6 +836,7 @@ func TestU6_Tune20261130_ManifestChecksumAndIdentityReconciliation(t *testing.T)
 			{name: "mutated_past_worktree_hash", target: foreignPath, mutateAfterSave: true},
 			{name: "foreign_file_staged", target: foreignPath, stageTarget: true},
 			{name: "shipment_path_not_allowlisted", target: "start.sh"},
+			{name: "powershell_shipment_path_not_allowlisted", target: "start.ps1"},
 			{name: "baseline_absent", target: foreignPath, omitBaseline: true},
 			{name: "git_absent", target: foreignPath, omitGit: true},
 		}

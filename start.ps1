@@ -78,6 +78,167 @@ foreach ($seg in ($repoRootRelative -split '[/\\]')) {
     }
 }
 
+$trustedPath = [string]$env:PATH
+
+function Assert-TrustedDirectoryAncestors {
+    param(
+        [string]$Path,
+        [string]$Label
+    )
+
+    $root = [IO.Path]::GetPathRoot($Path)
+    $relative = $Path.Substring($root.Length)
+    $current = $root
+    $rootItem = Get-Item -LiteralPath $current -Force -ErrorAction Stop
+    if (-not $rootItem.PSIsContainer -or (($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+        throw "Refusing symlink or reparse-point $Label ancestor: $current"
+    }
+    foreach ($segment in ($relative -split '[/\\]')) {
+        if ([string]::IsNullOrWhiteSpace($segment)) { continue }
+        $current = [IO.Path]::Combine($current, $segment)
+        $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Refusing symlink or reparse-point $Label ancestor: $current"
+        }
+        if ($current -cne $Path -and -not $item.PSIsContainer) {
+            throw "Refusing non-directory $Label ancestor: $current"
+        }
+    }
+}
+
+function Resolve-ContainedStateDirectory {
+    param(
+        [string]$VariableName,
+        [string]$RawPath,
+        [string]$DefaultPath
+    )
+
+    $raw = if ([string]::IsNullOrWhiteSpace($RawPath)) { $DefaultPath } else { [string]$RawPath }
+    if ($raw -match '[\x00-\x1F]' -or $raw.IndexOf([IO.Path]::PathSeparator) -ge 0 -or
+        $raw.IndexOf('*') -ge 0 -or $raw.IndexOf('?') -ge 0 -or $raw.IndexOf('[') -ge 0 -or
+        $raw.IndexOf('|') -ge 0 -or $raw.IndexOf('<') -ge 0 -or $raw.IndexOf('>') -ge 0 -or
+        $raw.IndexOf('"') -ge 0) {
+        throw "Refusing invalid $VariableName path: $raw"
+    }
+    if ($directorySeparator -eq '\') {
+        $colonTail = if ($raw -match '^[A-Za-z]:[/\\]') { $raw.Substring(2) } else { $raw }
+        if ($colonTail.IndexOf(':') -ge 0) {
+            throw "Refusing invalid $VariableName path: $raw"
+        }
+    } elseif ($raw.IndexOf(':') -ge 0) {
+        throw "Refusing invalid $VariableName path: $raw"
+    }
+
+    try {
+        $candidate = if ([IO.Path]::IsPathRooted($raw)) {
+            [IO.Path]::GetFullPath($raw)
+        } else {
+            [IO.Path]::GetFullPath([IO.Path]::Combine($RepoRoot, $raw))
+        }
+    } catch {
+        throw "Refusing invalid $VariableName path: $raw"
+    }
+    $candidate = Resolve-TrustedMacAlias $candidate
+    $repoPrefixForState = $RepoRoot.TrimEnd('\', '/') + $directorySeparator
+    $stateComparison = if ($directorySeparator -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    if (-not $candidate.StartsWith($repoPrefixForState, $stateComparison)) {
+        throw "Refusing $VariableName outside workspace: $candidate"
+    }
+    $relative = $candidate.Substring($repoPrefixForState.Length).TrimEnd('\', '/')
+    if ([string]::IsNullOrWhiteSpace($relative)) {
+        throw "Refusing $VariableName at the workspace root."
+    }
+
+    $rebased = $RepoRoot
+    foreach ($segment in ($relative -split '[\\/]')) {
+        if ([string]::IsNullOrWhiteSpace($segment) -or $segment -eq '.' -or $segment -eq '..' -or
+            $segment.Equals('.git', [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing invalid $VariableName component: $segment"
+        }
+        $rebased = [IO.Path]::Combine($rebased, $segment)
+        $item = Get-Item -LiteralPath $rebased -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and
+            ((-not $item.PSIsContainer) -or (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0))) {
+            throw "Refusing symlink or reparse point in ${VariableName}: $rebased"
+        }
+    }
+
+    $null = [IO.Directory]::CreateDirectory($candidate)
+    $created = Get-Item -LiteralPath $candidate -Force -ErrorAction Stop
+    if (-not $created.PSIsContainer -or (($created.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+        throw "Refusing symlink or reparse point in ${VariableName}: $candidate"
+    }
+    Assert-TrustedDirectoryAncestors -Path (Split-Path -LiteralPath $candidate -Parent) -Label $VariableName
+    return $candidate
+}
+
+function Resolve-TrustedExecutable {
+    param(
+        [string]$Requested,
+        [string]$Label
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Requested)) {
+        throw "Unable to resolve trusted $Label executable."
+    }
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    $hasDirectory = $Requested.IndexOf([IO.Path]::DirectorySeparatorChar) -ge 0 -or
+        $Requested.IndexOf([IO.Path]::AltDirectorySeparatorChar) -ge 0
+    if ($hasDirectory) {
+        $candidate = if ([IO.Path]::IsPathRooted($Requested)) {
+            [IO.Path]::GetFullPath($Requested)
+        } else {
+            [IO.Path]::GetFullPath([IO.Path]::Combine($RepoRoot, $Requested))
+        }
+        $candidates.Add($candidate)
+    } else {
+        $extensions = @('')
+        if ($directorySeparator -eq '\') {
+            $pathExtensions = if ($env:PATHEXT) { $env:PATHEXT } else { '.COM;.EXE;.BAT;.CMD' }
+            $extensions += @($pathExtensions -split ';' | Where-Object { $_ })
+        }
+        foreach ($extension in $extensions) {
+            $localCandidate = Join-Path $workspaceBinDirectory ($Requested + $extension)
+            $candidates.Add($localCandidate)
+        }
+        foreach ($pathEntry in @($trustedPath -split [IO.Path]::PathSeparator | Where-Object { $_ })) {
+            foreach ($extension in $extensions) {
+                try {
+                    $candidates.Add([IO.Path]::GetFullPath((Join-Path $pathEntry ($Requested + $extension))))
+                } catch {
+                    continue
+                }
+            }
+        }
+    }
+
+    foreach ($candidate in $candidates) {
+        try {
+            $fullCandidate = [IO.Path]::GetFullPath($candidate)
+        } catch {
+            continue
+        }
+        $item = Get-Item -LiteralPath $fullCandidate -Force -ErrorAction SilentlyContinue
+        if ($null -eq $item -or -not ($item -is [IO.FileInfo]) -or
+            (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+            continue
+        }
+        Assert-TrustedDirectoryAncestors -Path (Split-Path -LiteralPath $fullCandidate -Parent) -Label $Label
+        $repoPrefixForTool = $RepoRoot.TrimEnd('\', '/') + $directorySeparator
+        $toolComparison = if ($directorySeparator -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+        $binPrefix = (Join-Path $RepoRoot ".bin").TrimEnd('\', '/') + $directorySeparator
+        if ($fullCandidate.StartsWith($repoPrefixForTool, $toolComparison) -and
+            -not $fullCandidate.StartsWith($binPrefix, $toolComparison)) {
+            if ($hasDirectory) {
+                throw "Refusing checkout-resolved $Label executable: $fullCandidate"
+            }
+            continue
+        }
+        return $fullCandidate
+    }
+    throw "Unable to resolve trusted $Label executable: $Requested"
+}
+
 # Anchor every child process to the workspace regardless of where this script
 # was invoked from.
 Set-Location -LiteralPath $PSScriptRoot
@@ -383,8 +544,8 @@ $env:GIT_CEILING_DIRECTORIES = $deduplicatedCeilings -join $ceilingSep
 # COPILOT_HOME/ENGRAM_DATA_DIR redirect AI-tool state to workspace-local hidden
 # directories so agent memories, checkpoints, and database files are
 # git-visible and project-scoped rather than shared across all workspaces.
-$env:COPILOT_HOME = if ($env:COPILOT_HOME) { $env:COPILOT_HOME } else { Join-Path $PSScriptRoot ".copilot" }
-$env:ENGRAM_DATA_DIR = if ($env:ENGRAM_DATA_DIR) { $env:ENGRAM_DATA_DIR } else { Join-Path $PSScriptRoot ".engram" }
+$env:COPILOT_HOME = Resolve-ContainedStateDirectory -VariableName "COPILOT_HOME" -RawPath $env:COPILOT_HOME -DefaultPath ".copilot"
+$env:ENGRAM_DATA_DIR = Resolve-ContainedStateDirectory -VariableName "ENGRAM_DATA_DIR" -RawPath $env:ENGRAM_DATA_DIR -DefaultPath ".engram"
 $env:ENGRAM_WORKSPACE = $PSScriptRoot
 
 # GitHub token resolution via `gh`. Non-fatal when `gh` is absent or failing --
@@ -392,16 +553,16 @@ $env:ENGRAM_WORKSPACE = $PSScriptRoot
 # unguarded (always re-resolved when `gh` is available); GITHUB_TOKEN is
 # guarded (no-clobber) -- this asymmetry is intentional, matching each
 # variable's own conventional precedence.
-$ghCmd = Get-Command gh -ErrorAction SilentlyContinue
-if ($ghCmd) {
+$ghExe = try { Resolve-TrustedExecutable -Requested "gh" -Label "gh" } catch { $null }
+if ($ghExe) {
     try {
-        $env:GITHUB_PERSONAL_ACCESS_TOKEN = (& $ghCmd.Source auth token 2>$null).Trim()
+        $env:GITHUB_PERSONAL_ACCESS_TOKEN = (& $ghExe auth token 2>$null).Trim()
     } catch {
         Write-Warning "gh auth token failed (non-fatal): $_"
     }
     if (-not $env:GITHUB_TOKEN) {
         try {
-            $ghToken = (& $ghCmd.Source auth token 2>$null).Trim()
+            $ghToken = (& $ghExe auth token 2>$null).Trim()
             if ($ghToken) {
                 $env:GITHUB_TOKEN = $ghToken
             }
@@ -422,17 +583,17 @@ if (-not $env:COPILOT_EXE_PATH -and -not $env:COPILOT_EXE) {
     }
 }
 
-$copilotExe = if ($env:COPILOT_EXE_PATH) {
+$copilotExeRequest = if ($env:COPILOT_EXE_PATH) {
     $env:COPILOT_EXE_PATH
 } elseif ($env:COPILOT_EXE) {
     $env:COPILOT_EXE
 } else {
-    $copilotCommand = Get-Command "copilot" -ErrorAction SilentlyContinue
-    if ($copilotCommand) { $copilotCommand.Source } else { $null }
+    "copilot"
 }
 
+$copilotExe = try { Resolve-TrustedExecutable -Requested $copilotExeRequest -Label "Copilot CLI" } catch { $null }
 if (-not $copilotExe) {
-    Write-Error "Unable to locate Copilot CLI. Set COPILOT_EXE_PATH (or COPILOT_EXE for backward compatibility) or add 'copilot' to PATH."
+    Write-Error "Unable to locate trusted Copilot CLI. Set COPILOT_EXE_PATH (or COPILOT_EXE for backward compatibility) to a trusted executable or add 'copilot' to PATH."
     exit 1
 }
 
