@@ -116,10 +116,15 @@ implementation checks.
 * **Rollback**: Open a separate, operator-approved implementation-only revert
   work unit. Its patch must be constructed from the reviewed implementation
   files in merge
-  `bd30d69d9e1da1bbe5c4816aee3022d25c8770c7` and must exclude `.backlogit/`,
-  `docs/closure/`, `.gsd/`, archived checkpoint paths, and all foreign WIP
-  paths. A full `git revert` is not authorized if its diff includes any
-  excluded path; release and backlog history are never rewritten.
+  `bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`. Permit shipment-owned
+  `.gsd/carry-forward.yaml` and `.gsd/harness-manifest.yaml` changes so the
+  rollback remains internally consistent with launcher, skill, and checksum
+  reversals. Exclude `.backlogit/`, `docs/closure/`, `.gsd/runtime/`,
+  `.gsd/gates/`, `.gsd/worktree-baseline.json`, archived checkpoint paths, and
+  all foreign WIP paths. Rerun the focused launcher, manifest, carry-forward,
+  and `gsd verify-workspace` gates. A full `git revert` is not authorized if its
+  diff includes an excluded path; release and backlog history are never
+  rewritten.
 
 ## Follow-ups and scope boundaries
 
