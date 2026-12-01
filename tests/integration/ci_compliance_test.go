@@ -241,12 +241,14 @@ func TestGolangCILintConfigCompatibility(t *testing.T) {
 	var config struct {
 		Version string `yaml:"version"`
 		Run     struct {
-			Timeout string `yaml:"timeout"`
+			Timeout             string `yaml:"timeout"`
+			ModulesDownloadMode string `yaml:"modules-download-mode"`
 		} `yaml:"run"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &config))
 	assert.Equal(t, "2", config.Version)
 	assert.Equal(t, "5m", config.Run.Timeout)
+	assert.Equal(t, "readonly", config.Run.ModulesDownloadMode)
 
 	executable := "golangci-lint"
 	if runtime.GOOS == "windows" {
