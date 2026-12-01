@@ -185,7 +185,7 @@ func inspectShipmentOperationJournalsReadOnly(
 func inspectShipmentOperationJournalsWithTempCleanup(
 	ws *Workspace,
 	cleanupTempResidue bool,
-) ([]shipmentOperationJournalRecord, []error, error) {
+) (records []shipmentOperationJournalRecord, validationErrs []error, retErr error) {
 	opsRoot, dir, err := shipmentOpsRootForWorkspace(ws, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil
@@ -193,7 +193,11 @@ func inspectShipmentOperationJournalsWithTempCleanup(
 	if err != nil {
 		return nil, nil, err
 	}
-	defer dir.Close()
+	defer func() {
+		if closeErr := dir.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close shipment operations directory: %w", closeErr))
+		}
+	}()
 
 	entries, err := dir.ReadDir(-1)
 	if err != nil {
@@ -203,8 +207,7 @@ func inspectShipmentOperationJournalsWithTempCleanup(
 		return entries[i].Name() < entries[j].Name()
 	})
 
-	records := make([]shipmentOperationJournalRecord, 0, len(entries))
-	var validationErrs []error
+	records = make([]shipmentOperationJournalRecord, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
 		if _, temp := shipmentOperationJournalTempTarget(name); temp {
@@ -534,7 +537,7 @@ func writeShipmentLifecycleJournalForWorkspace(
 	ws *Workspace,
 	name string,
 	journal shipmentLifecycleJournal,
-) (string, error) {
+) (resultPath string, retErr error) {
 	kind, captures, err := validateShipmentOperationJournalName(name)
 	if err != nil {
 		return "", err
@@ -547,7 +550,11 @@ func writeShipmentLifecycleJournalForWorkspace(
 	if err != nil {
 		return "", err
 	}
-	defer dir.Close()
+	defer func() {
+		if closeErr := dir.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close shipment operations directory: %w", closeErr))
+		}
+	}()
 
 	payload, err := json.MarshalIndent(journal, "", "  ")
 	if err != nil {

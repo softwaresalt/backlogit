@@ -8,8 +8,10 @@ package integration_test
 import (
 	"bufio"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -226,6 +228,101 @@ func countActionUses(wf ciWorkflow, action string) int {
 		}
 	}
 	return count
+}
+
+func TestGolangCILintConfigCompatibility(t *testing.T) {
+	root := findRepoRoot(t)
+	path := filepath.Join(root, ".golangci.yml")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.False(t, strings.ContainsRune(string(raw), '\r'), "golangci config must use LF")
+	require.False(t, len(raw) >= 3 && string(raw[:3]) == "\xEF\xBB\xBF", "golangci config must not have a BOM")
+
+	var config struct {
+		Version string `yaml:"version"`
+		Run     struct {
+			Timeout             string `yaml:"timeout"`
+			ModulesDownloadMode string `yaml:"modules-download-mode"`
+		} `yaml:"run"`
+		Linters struct {
+			Default    string   `yaml:"default"`
+			Enable     []string `yaml:"enable"`
+			Exclusions struct {
+				Paths []string `yaml:"paths"`
+			} `yaml:"exclusions"`
+		} `yaml:"linters"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &config))
+	assert.Equal(t, "2", config.Version)
+	assert.Equal(t, "5m", config.Run.Timeout)
+	assert.Equal(t, "readonly", config.Run.ModulesDownloadMode)
+	assert.Equal(t, "none", config.Linters.Default)
+	assert.ElementsMatch(t, []string{"errcheck", "govet", "ineffassign", "staticcheck", "unused"}, config.Linters.Enable)
+	assert.Equal(t, []string{"^references/"}, config.Linters.Exclusions.Paths)
+
+	executable := "golangci-lint"
+	if runtime.GOOS == "windows" {
+		executable += ".exe"
+	}
+
+	t.Run("v2 config verify", func(t *testing.T) {
+		v2 := filepath.Join(root, ".gsd", "runtime", "tools", executable)
+		if _, statErr := os.Stat(v2); os.IsNotExist(statErr) {
+			t.Skip("local golangci-lint v2 binary is not available")
+		} else {
+			require.NoError(t, statErr)
+		}
+
+		cmd := exec.CommandContext(t.Context(), v2, "config", "verify")
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "golangci-lint v2 config verify failed: %s", out)
+	})
+
+	ciPath, _, _ := workflowPaths(t)
+	workflow := readCIWorkflow(t, ciPath)
+	lintStep := findStep(t, workflow.Jobs["test"], "Lint")
+	assert.Equal(t, "golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893", lintStep.Uses)
+	assert.Equal(t, "v2.13.2", requireYAMLString(t, lintStep.With["version"], "lint action version"))
+	assert.Equal(t, "goinstall", requireYAMLString(t, lintStep.With["install-mode"], "lint action install mode"))
+}
+
+func TestGitAttributesPathSpecificLFRules(t *testing.T) {
+	root := findRepoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, ".gitattributes"))
+	require.NoError(t, err)
+
+	expected := []string{
+		".golangci.yml text eol=lf",
+		".gsd/carry-forward.yaml text eol=lf",
+		".gsd/tuning-reports/2026-11-30-tuning-report.md text eol=lf",
+		"docs/decisions/2026-11-30-legacy-backlogit-root-dry-run-review.md text eol=lf",
+		"docs/memory/2026-11-30/2026-11-30-tune-harness-proposal-memory.md text eol=lf",
+	}
+
+	normalized := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	normalized = strings.TrimSuffix(normalized, "\r")
+	assert.Contains(t, strings.Split(normalized, "\n"), ".gitattributes text eol=lf")
+
+	var actual []string
+	for _, line := range strings.Split(normalized, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		pattern := fields[0]
+		relevant := pattern == ".golangci.yml" ||
+			strings.HasPrefix(pattern, ".gsd/") ||
+			strings.HasPrefix(pattern, "docs/") ||
+			strings.HasSuffix(pattern, ".yml") ||
+			strings.HasSuffix(pattern, ".yaml") ||
+			strings.HasSuffix(pattern, ".md")
+		if relevant && strings.Contains(line, "eol=lf") {
+			actual = append(actual, line)
+		}
+	}
+
+	assert.ElementsMatch(t, expected, actual)
 }
 
 // --- F013.T001.ST001: Tag trigger uses glob, not regex ---

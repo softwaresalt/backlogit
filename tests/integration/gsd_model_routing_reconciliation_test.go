@@ -1,6 +1,12 @@
 package integration_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -62,18 +68,40 @@ type gsdConfigDoc struct {
 
 type manifestArtifact struct {
 	Path         string `yaml:"path"`
+	Primitive    int    `yaml:"primitive"`
+	Template     string `yaml:"template"`
 	Checksum     string `yaml:"checksum"`
 	DriftAllowed bool   `yaml:"drift_allowed"`
 	DriftReason  string `yaml:"drift_reason"`
 	Note         string `yaml:"note"`
 }
 
+type manifestTuningHistoryEntry struct {
+	At        string   `yaml:"at"`
+	Summary   string   `yaml:"summary"`
+	Artifacts []string `yaml:"artifacts"`
+}
+
 type harnessManifestDoc struct {
-	SchemaVersion string             `yaml:"schema_version"`
-	TunedAt       string             `yaml:"tuned_at"`
-	ConfigHash    string             `yaml:"config_hash"`
-	VariablesUsed map[string]string  `yaml:"variables_used"`
-	Artifacts     []manifestArtifact `yaml:"artifacts"`
+	SchemaVersion string                       `yaml:"schema_version"`
+	TunedAt       string                       `yaml:"tuned_at"`
+	ConfigHash    string                       `yaml:"config_hash"`
+	ProfileHash   string                       `yaml:"profile_hash"`
+	VariablesUsed map[string]string            `yaml:"variables_used"`
+	Artifacts     []manifestArtifact           `yaml:"artifacts"`
+	TuningHistory []manifestTuningHistoryEntry `yaml:"tuning_history"`
+}
+
+type manifestBaselineEntry struct {
+	Path           string `json:"path"`
+	IndexSHA256    string `json:"index_sha256"`
+	WorktreeSHA256 string `json:"worktree_sha256"`
+}
+
+type manifestBaseline struct {
+	SchemaVersion string                           `json:"schema_version"`
+	HeadSHA       string                           `json:"head_sha"`
+	ForeignPaths  map[string]manifestBaselineEntry `json:"foreign_paths"`
 }
 
 type agentFrontmatterDoc struct {
@@ -124,6 +152,111 @@ func extractMarkdownH2Section(t *testing.T, relPath, content, heading string) st
 		return section[:len(heading)+nextIdx]
 	}
 	return section
+}
+
+func readManifestCommittedOrCleanSurface(t *testing.T, repoRoot, relPath string) string {
+	t.Helper()
+
+	slashRel := filepath.ToSlash(relPath)
+	rawDiskBytes, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(slashRel)))
+	require.NoError(t, err, "manifest artifact must exist: %s", slashRel)
+	fallback := strings.ReplaceAll(string(rawDiskBytes), "\r\n", "\n")
+
+	if os.Getenv("CI") != "" {
+		return fallback
+	}
+	if _, err := os.Stat(filepath.Join(repoRoot, ".git")); err != nil {
+		return fallback
+	}
+
+	baselineRelPath := ".gsd/worktree-baseline.json"
+	baselineInfo, err := os.Lstat(filepath.Join(repoRoot, baselineRelPath))
+	if err != nil || !baselineInfo.Mode().IsRegular() {
+		return fallback
+	}
+	trackedCmd := exec.CommandContext(t.Context(), "git", "-C", repoRoot, "--literal-pathspecs",
+		"ls-files", "--error-unmatch", "--", baselineRelPath)
+	if err := trackedCmd.Run(); err == nil {
+		t.Fatalf("%s must remain untracked", baselineRelPath)
+	}
+	stagedBaselineCmd := exec.CommandContext(t.Context(), "git", "-C", repoRoot, "--literal-pathspecs",
+		"diff", "--cached", "--name-only", "--", baselineRelPath)
+	stagedBaseline, err := stagedBaselineCmd.Output()
+	if err != nil {
+		return fallback
+	}
+	if strings.TrimSpace(string(stagedBaseline)) == baselineRelPath {
+		t.Fatalf("%s must remain unstaged", baselineRelPath)
+	}
+
+	foreignAllowlist := map[string]struct{}{
+		".github/skills/install-harness/SKILL.md":     {},
+		".github/skills/tune-harness/SKILL.md":        {},
+		".github/skills/workspace-discovery/SKILL.md": {},
+		".github/prompts/install-harness.prompt.md":   {},
+		".github/prompts/tune-harness.prompt.md":      {},
+	}
+	_, allowlisted := foreignAllowlist[slashRel]
+	if slashRel == "" ||
+		strings.HasPrefix(slashRel, "/") ||
+		strings.Contains(slashRel, `\`) ||
+		strings.Contains(slashRel, ":") ||
+		strings.Contains(slashRel, "..") ||
+		!allowlisted {
+		return fallback
+	}
+
+	rawBaseline, err := os.ReadFile(filepath.Join(repoRoot, baselineRelPath))
+	if err != nil {
+		return fallback
+	}
+	var baseline manifestBaseline
+	if err := json.Unmarshal(rawBaseline, &baseline); err != nil || baseline.SchemaVersion != "1.0.0" {
+		return fallback
+	}
+	entry, exists := baseline.ForeignPaths[slashRel]
+	if !exists || entry.Path != slashRel {
+		return fallback
+	}
+	headCmd := exec.CommandContext(t.Context(), "git", "-C", repoRoot, "show", "HEAD:"+slashRel)
+	headRawBytes, err := headCmd.Output()
+	if err != nil {
+		return fallback
+	}
+	headSum := sha256.Sum256(headRawBytes)
+	headSHA256 := hex.EncodeToString(headSum[:])
+	diskSum := sha256.Sum256(rawDiskBytes)
+	diskSHA256 := hex.EncodeToString(diskSum[:])
+	if (entry.IndexSHA256 != "" && entry.IndexSHA256 != headSHA256) ||
+		entry.WorktreeSHA256 != diskSHA256 {
+		return fallback
+	}
+
+	hexSHA := regexp.MustCompile(`^[0-9a-f]{40}$`)
+	if !hexSHA.MatchString(baseline.HeadSHA) {
+		return fallback
+	}
+	ancestorCmd := exec.CommandContext(t.Context(), "git", "-C", repoRoot,
+		"merge-base", "--is-ancestor", baseline.HeadSHA, "HEAD")
+	if err := ancestorCmd.Run(); err != nil {
+		return fallback
+	}
+	branchDiffCmd := exec.CommandContext(t.Context(), "git", "-C", repoRoot, "--literal-pathspecs",
+		"diff", "--quiet", baseline.HeadSHA, "HEAD", "--", slashRel)
+	if err := branchDiffCmd.Run(); err != nil {
+		return fallback
+	}
+	stagedDiffCmd := exec.CommandContext(t.Context(), "git", "-C", repoRoot, "--literal-pathspecs",
+		"diff", "--cached", "--quiet", "--", slashRel)
+	if err := stagedDiffCmd.Run(); err != nil {
+		return fallback
+	}
+	showCmd := exec.CommandContext(t.Context(), "git", "-C", repoRoot, "show", "HEAD:"+slashRel)
+	committedRawBytes, err := showCmd.Output()
+	if err != nil {
+		return fallback
+	}
+	return string(committedRawBytes)
 }
 
 func parseCommaTools(raw string) []string {
@@ -572,7 +705,7 @@ func TestU12_GSDModelRoutingManifestReconciliation(t *testing.T) {
 
 			assert.Regexp(t, checksumPattern, entry.Checksum,
 				"manifest checksum must be 64 lowercase hex characters for %s", entry.Path)
-			diskContent := readGovernedSurface(t, repoRoot, entry.Path)
+			diskContent := readManifestCommittedOrCleanSurface(t, repoRoot, entry.Path)
 			assert.Equal(t, lfSHA256Hex(diskContent), entry.Checksum,
 				"manifest checksum must match LF-normalized %s", entry.Path)
 		}
@@ -599,6 +732,178 @@ func TestU12_GSDModelRoutingManifestReconciliation(t *testing.T) {
 			assert.True(t, entry.DriftAllowed, "drift_allowed must remain true for %s", item.path)
 			assert.Contains(t, entry.DriftReason, item.substring,
 				"drift_reason for %s must preserve %q", item.path, item.substring)
+		}
+	})
+}
+
+func TestU6_Tune20261130_ManifestChecksumAndIdentityReconciliation(t *testing.T) {
+	repoRoot := testRepoRoot(t)
+	rawManifest := readGovernedSurface(t, repoRoot, ".gsd/harness-manifest.yaml")
+	manifest := decodeUniqueYAML[harnessManifestDoc](t, ".gsd/harness-manifest.yaml", rawManifest)
+	artifactsByPath := make(map[string]manifestArtifact, len(manifest.Artifacts))
+	for _, entry := range manifest.Artifacts {
+		_, duplicate := artifactsByPath[entry.Path]
+		require.False(t, duplicate, "manifest must not contain duplicate artifact path %s", entry.Path)
+		artifactsByPath[entry.Path] = entry
+	}
+
+	t.Run("interview_skill_manifest_migrated", func(t *testing.T) {
+		const interviewSkill = ".github/skills/gsd-interview-me/SKILL.md"
+		assert.NotContains(t, rawManifest, `.github/skills/grill-me/SKILL.md`)
+		assert.NotContains(t, rawManifest, `templates/skills/grill-me/SKILL.md.tmpl`)
+		assert.Equal(t, 1, strings.Count(rawManifest, `path: "`+interviewSkill+`"`),
+			"manifest must contain exactly one canonical interview skill entry")
+
+		entry, exists := artifactsByPath[interviewSkill]
+		require.True(t, exists, "manifest must contain %s", interviewSkill)
+		assert.Equal(t, 4, entry.Primitive)
+		assert.Equal(t, "templates/skills/gsd-interview-me/SKILL.md.tmpl", entry.Template)
+		assert.Equal(t, lfSHA256Hex(readGovernedSurface(t, repoRoot, interviewSkill)), entry.Checksum)
+	})
+
+	t.Run("startup_launchers_manifest_checksum_and_drift_reconciled", func(t *testing.T) {
+		launchers := []struct {
+			path        string
+			oldChecksum string
+		}{
+			{path: "start.sh", oldChecksum: "f1d3de53c2d105e93d9899cd29291ce7c101a87ce060b1c102507a2bdb3c359f"},
+			{path: "start.ps1"},
+		}
+		for _, launcher := range launchers {
+			entry, exists := artifactsByPath[launcher.path]
+			require.True(t, exists, "manifest must contain %s", launcher.path)
+			if launcher.oldChecksum != "" {
+				assert.NotEqual(t, launcher.oldChecksum, entry.Checksum)
+			}
+			assert.Equal(t, lfSHA256Hex(readGovernedSurface(t, repoRoot, launcher.path)), entry.Checksum)
+		}
+
+		entry := artifactsByPath["start.sh"]
+		assert.True(t, entry.DriftAllowed)
+		assert.Contains(t, entry.DriftReason, "Do not auto-revert.")
+		assert.Contains(t, entry.DriftReason, "PR #400")
+		assert.Contains(t, entry.DriftReason, "GSD 1.6.0")
+		assert.Contains(t, entry.DriftReason, "TUNE-002")
+		assert.Contains(t, entry.DriftReason, "TUNE-003")
+		assert.Contains(t, entry.DriftReason, "KBDB")
+		assert.Contains(t, entry.Note, "read-only")
+
+		powerShellEntry := artifactsByPath["start.ps1"]
+		assert.True(t, powerShellEntry.DriftAllowed)
+		assert.Contains(t, powerShellEntry.DriftReason, "Do not auto-revert.")
+		assert.Contains(t, powerShellEntry.DriftReason, "trusted executable")
+		assert.Contains(t, powerShellEntry.DriftReason, "containment")
+	})
+
+	t.Run("tuning_history_preserved_hashes_and_baseline_helper_fail_closed", func(t *testing.T) {
+		assert.Equal(t, lfSHA256Hex(readGovernedSurface(t, repoRoot, ".gsd/config.yaml")), manifest.ConfigHash)
+		assert.Equal(t, lfSHA256Hex(readGovernedSurface(t, repoRoot, ".gsd/workspace-profile.yaml")), manifest.ProfileHash)
+		for _, citation := range []string{
+			"227A2930",
+			"B83081F5",
+			"75E02C17",
+			"F05661B1",
+			"073-DL rev22",
+		} {
+			assert.Contains(t, rawManifest, citation)
+		}
+
+		var remediation *manifestTuningHistoryEntry
+		for index := range manifest.TuningHistory {
+			entry := &manifest.TuningHistory[index]
+			if strings.HasPrefix(entry.At, "2026-11-30") {
+				remediation = entry
+				break
+			}
+		}
+		require.NotNil(t, remediation, "manifest must record the 2026-11-30 tuning remediation")
+		assert.Contains(t, remediation.Summary, "TUNE-001")
+		assert.Contains(t, remediation.Summary, "TUNE-005")
+		assert.Contains(t, remediation.Summary, ".gsd/tuning-reports/2026-11-30-tuning-report.md")
+		assert.Contains(t, remediation.Summary, "docs/memory/2026-11-30/2026-11-30-tune-harness-proposal-memory.md")
+
+		const foreignPath = ".github/skills/install-harness/SKILL.md"
+		cases := []struct {
+			name            string
+			target          string
+			mutateAfterSave bool
+			stageTarget     bool
+			omitBaseline    bool
+			omitGit         bool
+			wantCommitted   bool
+		}{
+			{name: "valid_committed_fallback", target: foreignPath, wantCommitted: true},
+			{name: "mutated_past_worktree_hash", target: foreignPath, mutateAfterSave: true},
+			{name: "foreign_file_staged", target: foreignPath, stageTarget: true},
+			{name: "shipment_path_not_allowlisted", target: "start.sh"},
+			{name: "powershell_shipment_path_not_allowlisted", target: "start.ps1"},
+			{name: "baseline_absent", target: foreignPath, omitBaseline: true},
+			{name: "git_absent", target: foreignPath, omitGit: true},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("CI", "")
+				tempRoot := t.TempDir()
+				targetDisk := filepath.Join(tempRoot, filepath.FromSlash(tc.target))
+				require.NoError(t, os.MkdirAll(filepath.Dir(targetDisk), 0o755))
+				committed := []byte("committed content\n")
+				require.NoError(t, os.WriteFile(targetDisk, committed, 0o644))
+
+				runGit := func(args ...string) []byte {
+					t.Helper()
+					cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", tempRoot}, args...)...)
+					output, err := cmd.CombinedOutput()
+					require.NoError(t, err, "git %s failed: %s", strings.Join(args, " "), output)
+					return output
+				}
+
+				var headSHA string
+				if !tc.omitGit {
+					runGit("init", "-q")
+					runGit("config", "user.email", "u6@example.invalid")
+					runGit("config", "user.name", "U6 Test")
+					runGit("add", "--", tc.target)
+					runGit("commit", "-qm", "test fixture")
+					headSHA = strings.TrimSpace(string(runGit("rev-parse", "HEAD")))
+					committed = runGit("show", "HEAD:"+tc.target)
+				}
+
+				dirty := []byte("operator WIP content\n")
+				require.NoError(t, os.WriteFile(targetDisk, dirty, 0o644))
+				baseline := manifestBaseline{
+					SchemaVersion: "1.0.0",
+					HeadSHA:       headSHA,
+					ForeignPaths:  map[string]manifestBaselineEntry{},
+				}
+				committedSum := sha256.Sum256(committed)
+				dirtySum := sha256.Sum256(dirty)
+				baseline.ForeignPaths[tc.target] = manifestBaselineEntry{
+					Path:           tc.target,
+					IndexSHA256:    hex.EncodeToString(committedSum[:]),
+					WorktreeSHA256: hex.EncodeToString(dirtySum[:]),
+				}
+				if !tc.omitBaseline {
+					baselinePath := filepath.Join(tempRoot, ".gsd", "worktree-baseline.json")
+					require.NoError(t, os.MkdirAll(filepath.Dir(baselinePath), 0o755))
+					rawBaseline, err := json.MarshalIndent(baseline, "", "  ")
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(baselinePath, append(rawBaseline, '\n'), 0o644))
+				}
+				if tc.mutateAfterSave {
+					require.NoError(t, os.WriteFile(targetDisk, []byte("mutated after capture\n"), 0o644))
+				}
+				if tc.stageTarget {
+					runGit("add", "--", tc.target)
+				}
+
+				rawWant, err := os.ReadFile(targetDisk)
+				require.NoError(t, err)
+				want := strings.ReplaceAll(string(rawWant), "\r\n", "\n")
+				if tc.wantCommitted {
+					want = strings.ReplaceAll(string(committed), "\r\n", "\n")
+				}
+				assert.Equal(t, want, readManifestCommittedOrCleanSurface(t, tempRoot, tc.target))
+			})
 		}
 	})
 }

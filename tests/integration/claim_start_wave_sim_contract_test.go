@@ -161,17 +161,18 @@ func TestU2j_RedDeliverablePreDispatchSnapshotZeroDeltaContract(t *testing.T) {
 			c := base(origin, production)
 			p := u2jPath("internal/leaf.go", "package leaf\n")
 			c.PostLeaf.Paths = append(c.PostLeaf.Paths, p)
-			if origin == "predispatch" || origin == "mixed" {
+			switch origin {
+			case "predispatch", "mixed":
 				c.PreDispatch.Paths = append(c.PreDispatch.Paths, p)
 				// Do not rely on the obsolete baseline changed_files pass.
 				c.ChangedFiles = []string{}
-			} else if origin == "leaf-untracked" {
+			case "leaf-untracked":
 				c.UntrackedFiles = []string{p.Path}
 				c.PostLeaf.Paths[len(c.PostLeaf.Paths)-1].Untracked = true
 				c.PostLeaf.Paths[len(c.PostLeaf.Paths)-1].UnstagedState = "??"
 				c.PostLeaf.Paths[len(c.PostLeaf.Paths)-1].IndexMode = ""
 				c.PostLeaf.Paths[len(c.PostLeaf.Paths)-1].IndexBlobOID = ""
-			} else {
+			default:
 				c.ChangedFiles = append(c.ChangedFiles, p.Path)
 			}
 			if origin == "mixed" {

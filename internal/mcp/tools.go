@@ -2240,14 +2240,18 @@ func (s *Server) handleDisposeShipment(ctx context.Context, request mcplib.CallT
 	return toolResultJSON(shipment)
 }
 
-func (s *Server) handleNormalizeBlockedShipment(ctx context.Context, request mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+func (s *Server) handleNormalizeBlockedShipment(ctx context.Context, request mcplib.CallToolRequest) (toolResult *mcplib.CallToolResult, retErr error) {
 	ws, result := s.requireWorkspace(ctx)
 	if result != nil {
 		diagnostic, err := core.NewDiagnosticWorkspace(ctx, s.RootPath)
 		if err != nil {
 			return result, nil
 		}
-		defer diagnostic.Close()
+		defer func() {
+			if closeErr := diagnostic.Close(); closeErr != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("close diagnostic workspace: %w", closeErr))
+			}
+		}()
 		ws = diagnostic
 	}
 
@@ -2463,7 +2467,7 @@ func (s *Server) handleTelemetryHarvest(ctx context.Context, request mcplib.Call
 // handleDoctor implements the backlogit_doctor MCP tool.
 // It scans the workspace for structural integrity issues (orphaned artifacts,
 // duplicate IDs) and returns a compact JSON DoctorReport.
-func (s *Server) handleDoctor(ctx context.Context, request mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+func (s *Server) handleDoctor(ctx context.Context, request mcplib.CallToolRequest) (toolResult *mcplib.CallToolResult, retErr error) {
 	checkOrphans := true
 	checkDuplicates := true
 	checkPartialMutations := false
@@ -2518,7 +2522,11 @@ func (s *Server) handleDoctor(ctx context.Context, request mcplib.CallToolReques
 		diagnosticOwned = true
 	}
 	if diagnosticOwned {
-		defer ws.Close()
+		defer func() {
+			if closeErr := ws.Close(); closeErr != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("close diagnostic workspace: %w", closeErr))
+			}
+		}()
 	}
 
 	// target mode: validate a single artifact file and return a structured,

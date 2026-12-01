@@ -109,10 +109,11 @@ jobs:
         run: go mod download
       - name: Lint
         if: needs.changes.outputs.code != 'false' || needs.changes.outputs.plugin_bundle != 'false'
-        uses: golangci/golangci-lint-action@2226d7cb06a077cd73e56eedd38eecad18e5d837 # v6.5.0
+        uses: golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893 # v9.3.0
         with:
-          version: v1.64.8
+          version: v2.13.2
           args: --timeout=5m
+          install-mode: goinstall
       - name: Vet
         if: needs.changes.outputs.code != 'false' || needs.changes.outputs.plugin_bundle != 'false'
         run: go vet ./...

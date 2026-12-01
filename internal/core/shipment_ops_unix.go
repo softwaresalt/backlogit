@@ -21,7 +21,7 @@ func openShipmentOpsDirectory(_ string, opsRoot string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), opsRoot), nil
 }
 
-func readShipmentOperationJournalFile(dir *os.File, _ string, name string) ([]byte, error) {
+func readShipmentOperationJournalFile(dir *os.File, _ string, name string) (data []byte, retErr error) {
 	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) {
@@ -31,7 +31,11 @@ func readShipmentOperationJournalFile(dir *os.File, _ string, name string) ([]by
 		return nil, err
 	}
 	file := os.NewFile(uintptr(fd), name)
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close shipment operation journal %s: %w", name, closeErr))
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("stat shipment operation journal %s: %w", name, err)

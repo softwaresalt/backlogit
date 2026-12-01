@@ -126,7 +126,7 @@ func isRedGreen(a faultline.EvidenceArtifact) bool {
 // taskRoot opens <store>/<task> as an os.Root. The store root and the task
 // directory must be real directories (no symlink or junction); with create set
 // both are created as needed.
-func (s *Store) taskRoot(task string, create bool) (*os.Root, error) {
+func (s *Store) taskRoot(task string, create bool) (taskHandle *os.Root, retErr error) {
 	if create {
 		if err := os.MkdirAll(s.dir, 0o755); err != nil {
 			return nil, err
@@ -143,7 +143,15 @@ func (s *Store) taskRoot(task string, create bool) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			if taskHandle != nil {
+				closeErr = errors.Join(closeErr, taskHandle.Close())
+				taskHandle = nil
+			}
+			retErr = errors.Join(retErr, fmt.Errorf("redhonesty: close evidence store root: %w", closeErr))
+		}
+	}()
 	if create {
 		if err := root.Mkdir(task, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 			return nil, err
@@ -163,7 +171,7 @@ func (s *Store) taskRoot(task string, create bool) (*os.Root, error) {
 // persists it without ever replacing an existing record. Re-recording the same
 // canonical artifact is idempotent; a different artifact for the same task and
 // commit is refused. Only red_green artifacts are accepted.
-func (s *Store) Write(a faultline.EvidenceArtifact) (string, error) {
+func (s *Store) Write(a faultline.EvidenceArtifact) (resultPath string, retErr error) {
 	if !isRedGreen(a) {
 		return "", fmt.Errorf("redhonesty: store accepts only red_green v%d artifacts", faultline.EvidenceSchemaVersionV2)
 	}
@@ -182,7 +190,11 @@ func (s *Store) Write(a faultline.EvidenceArtifact) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer tr.Close()
+	defer func() {
+		if closeErr := tr.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("redhonesty: close evidence task root: %w", closeErr))
+		}
+	}()
 	path := filepath.Join(s.dir, a.ProducingTask, name)
 
 	// Stage the complete record in a temp file created through the Root (so it
@@ -270,7 +282,7 @@ func writeSynced(f *os.File, data []byte) error {
 // must be a regular file within the size budget and must be bound to exactly
 // the requested task and commit, so an artifact copied to another key is
 // refused. Special files (for example a FIFO) are never opened blocking.
-func (s *Store) Load(task, commit string) (faultline.EvidenceArtifact, error) {
+func (s *Store) Load(task, commit string) (artifact faultline.EvidenceArtifact, retErr error) {
 	var zero faultline.EvidenceArtifact
 	name, err := recordName(task, commit)
 	if err != nil {
@@ -280,7 +292,11 @@ func (s *Store) Load(task, commit string) (faultline.EvidenceArtifact, error) {
 	if err != nil {
 		return zero, err
 	}
-	defer tr.Close()
+	defer func() {
+		if closeErr := tr.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("redhonesty: close evidence task root: %w", closeErr))
+		}
+	}()
 	return loadFrom(tr, task, commit, name)
 }
 
@@ -299,7 +315,7 @@ func loadFrom(tr *os.Root, task, commit, name string) (faultline.EvidenceArtifac
 	return a, nil
 }
 
-func readRecord(tr *os.Root, name string) (faultline.EvidenceArtifact, error) {
+func readRecord(tr *os.Root, name string) (artifact faultline.EvidenceArtifact, retErr error) {
 	var zero faultline.EvidenceArtifact
 	// Check the entry type BEFORE opening so a FIFO or device cannot block the
 	// open, then open non-blocking (where supported) and re-validate the
@@ -315,7 +331,11 @@ func readRecord(tr *os.Root, name string) (faultline.EvidenceArtifact, error) {
 	if err != nil {
 		return zero, err
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("redhonesty: close evidence %s: %w", name, closeErr))
+		}
+	}()
 	fi, err := f.Stat()
 	if err != nil {
 		return zero, err

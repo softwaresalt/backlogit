@@ -40,12 +40,16 @@ type heldLock struct {
 
 // snapshot reads the identity and content of the named regular file beneath
 // the lock directory through one descriptor.
-func (d dirLock) snapshot(name string) (os.FileInfo, lockInfo, error) {
+func (d dirLock) snapshot(name string) (info os.FileInfo, lock lockInfo, retErr error) {
 	f, err := openBeneath(d.dir, name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, lockInfo{}, err
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close lock snapshot %s: %w", name, closeErr))
+		}
+	}()
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, lockInfo{}, err

@@ -101,12 +101,20 @@ func checkOutsideRoots(canonPath string, roots []string) error {
 // directories, devices), never follows one, and proves the opened descriptor is
 // the same regular file that was inspected. A missing leaf is reported with
 // fs.ErrNotExist unless flag includes os.O_CREATE.
-func openBeneath(dir, name string, flag int, perm os.FileMode) (*os.File, error) {
+func openBeneath(dir, name string, flag int, perm os.FileMode) (file *os.File, retErr error) {
 	r, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
+	defer func() {
+		if closeErr := r.Close(); closeErr != nil {
+			if file != nil {
+				closeErr = errors.Join(closeErr, file.Close())
+				file = nil
+			}
+			retErr = errors.Join(retErr, fmt.Errorf("close root %s: %w", dir, closeErr))
+		}
+	}()
 	li, lerr := r.Lstat(name)
 	switch {
 	case lerr == nil:
@@ -152,7 +160,11 @@ func readRegularBounded(dir, name string, max int) (data []byte, exists bool, er
 	if err != nil {
 		return nil, true, err
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close %s: %w", name, closeErr))
+		}
+	}()
 	raw, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
 	if err != nil {
 		return nil, true, err
@@ -172,8 +184,15 @@ func createExclusive(dir, name string, perm os.FileMode) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
-	return r.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	f, openErr := r.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if closeErr := r.Close(); closeErr != nil {
+		if f != nil {
+			closeErr = errors.Join(closeErr, f.Close())
+			f = nil
+		}
+		return nil, errors.Join(openErr, fmt.Errorf("close root %s: %w", dir, closeErr))
+	}
+	return f, openErr
 }
 
 // writeFileAtomic writes data to a randomly named exclusive temp file, syncs

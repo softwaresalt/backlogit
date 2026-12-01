@@ -2574,7 +2574,7 @@ func writeReturnBlockedJournal(ws *Workspace, shipment, item *models.Artifact, r
 	})
 }
 
-func writeReturnBlockedJournalRecord(ws *Workspace, journal returnBlockedJournal) error {
+func writeReturnBlockedJournalRecord(ws *Workspace, journal returnBlockedJournal) (retErr error) {
 	payload, err := json.MarshalIndent(journal, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal journal: %w", err)
@@ -2590,7 +2590,11 @@ func writeReturnBlockedJournalRecord(ws *Workspace, journal returnBlockedJournal
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
+	defer func() {
+		if closeErr := dir.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close shipment operations directory: %w", closeErr))
+		}
+	}()
 	if err := writeShipmentOperationJournalFile(dir, opsRoot, name, payload); err != nil {
 		return fmt.Errorf("write return-blocked journal: %w", err)
 	}

@@ -332,7 +332,7 @@ func TestU10_HarnessManifestFormatGateAndChecksumsReconciled(t *testing.T) {
 		byPath := indexArtifacts(t, manifest.Artifacts)
 
 		for _, entry := range manifest.Artifacts {
-			diskContent := readGovernedSurface(t, repoRoot, entry.Path)
+			diskContent := readManifestCommittedOrCleanSurface(t, repoRoot, entry.Path)
 			assert.Equal(t, lfSHA256Hex(diskContent), entry.Checksum,
 				"manifest checksum for %s must match disk LF SHA-256", entry.Path)
 		}

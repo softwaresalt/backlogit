@@ -276,7 +276,8 @@ func reconcileShipmentLifecycleIntent(
 	} else {
 		switch journal.RecoveryPolicy {
 		case "rollback":
-			if journal.Operation == "claim" {
+			switch journal.Operation {
+			case "claim":
 				for _, related := range journal.Preimage.Related {
 					if err := persistArtifact(operationCtx, ws, cloneArtifact(related), true); err != nil {
 						return nil, fmt.Errorf("restore shipment %s related artifact %s preimage: %w",
@@ -292,7 +293,7 @@ func reconcileShipmentLifecycleIntent(
 				if err := persistArtifact(governedCtx, ws, cloneArtifact(journal.Preimage.Shipment), true); err != nil {
 					return nil, fmt.Errorf("restore shipment %s preimage: %w", journal.ShipmentID, err)
 				}
-			} else if journal.Operation == "unblock" {
+			case "unblock":
 				for _, memberID := range memberIDs {
 					if err := persistArtifact(operationCtx, ws, cloneArtifact(preimageMembers[memberID]), true); err != nil {
 						return nil, fmt.Errorf("restore shipment %s member %s preimage: %w",
@@ -302,7 +303,7 @@ func reconcileShipmentLifecycleIntent(
 				if err := persistArtifact(governedCtx, ws, cloneArtifact(journal.Preimage.Shipment), true); err != nil {
 					return nil, fmt.Errorf("restore shipment %s preimage: %w", journal.ShipmentID, err)
 				}
-			} else if journal.Operation == "dispose" {
+			case "dispose":
 				// G-D: dispose recovery never writes. The CAS above proved the
 				// on-disk shipment is the queued preimage or the complete,
 				// validated disposition. A complete disposition is kept; the
@@ -328,7 +329,7 @@ func reconcileShipmentLifecycleIntent(
 					journal.Phase = "committed"
 					result = current
 				}
-			} else {
+			default:
 				if err := persistArtifact(governedCtx, ws, cloneArtifact(journal.Preimage.Shipment), true); err != nil {
 					return nil, fmt.Errorf("restore shipment %s preimage: %w", journal.ShipmentID, err)
 				}

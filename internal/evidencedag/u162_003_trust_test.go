@@ -1,7 +1,6 @@
 package evidencedag
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -140,7 +139,7 @@ func TestU162_003_VerifierUsesTrustedPublicKeyOnly(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{"schema_version": 1, "key_id": "k-alice", "payload": w.Payload, "signature": w.Signature, "public_key": base64.StdEncoding.EncodeToString(f.rogue.pub)})
 	_, err := f.svc.Accept(b, ship(), lookupFor(d))
 	assert.ErrorIs(t, err, ErrWaiverDenied)
-	var _ ed25519.PublicKey = f.rogue.pub
+	var _ = f.rogue.pub
 }
 
 func TestU162_003_ComposeContributesPolicyNodesIntoSingleGate(t *testing.T) {

@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"os"
 	"path"
@@ -318,12 +317,16 @@ func treeBlobs(ctx context.Context, g Git, root, sha string) (map[string]string,
 // using the hash algorithm implied by the length of want (40 = SHA-1, 64 =
 // SHA-256). Reading from disk (not from the tar stream) proves what the
 // filesystem actually holds.
-func blobOID(p string, want string) (string, error) {
+func blobOID(p string, want string) (oid string, retErr error) {
 	f, err := os.Open(p)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("redhonesty: close blob %s: %w", p, closeErr))
+		}
+	}()
 	fi, err := f.Stat()
 	if err != nil {
 		return "", err
@@ -331,11 +334,13 @@ func blobOID(p string, want string) (string, error) {
 	if !fi.Mode().IsRegular() {
 		return "", fmt.Errorf("not a regular file")
 	}
-	var h hash.Hash = sha1.New()
+	h := sha1.New()
 	if len(want) == 64 {
 		h = sha256.New()
 	}
-	fmt.Fprintf(h, "blob %d\x00", fi.Size())
+	if _, err := fmt.Fprintf(h, "blob %d\x00", fi.Size()); err != nil {
+		return "", fmt.Errorf("redhonesty: hash blob header for %s: %w", p, err)
+	}
 	n, err := io.Copy(h, f)
 	if err != nil {
 		return "", err
