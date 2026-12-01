@@ -23,6 +23,8 @@ source: docs/decisions/2026-11-30-gsd-tuning-remediation-deliberation.md
 title: 'Deliberation: 2026-11-30 GSD 1.6.0 Harness Tuning Remediation (TUNE-001 through TUNE-005)'
 ---
 
+# Deliberation: 2026-11-30 GSD 1.6.0 Harness Tuning Remediation
+
 ## Problem Frame
 
 The 2026-11-30 proposal-only harness tune (`.gsd/tuning-reports/2026-11-30-tuning-report.md` and `docs/memory/2026-11-30/2026-11-30-tune-harness-proposal-memory.md`) inspected the `backlogit` workspace on `main` (`HEAD` `4c972d12d48d3b6f1c2ec9e511719db0547d7257`) against GSD `1.6.0` (`.gsd/gsd-assets-v1.6.0.zip`) and surfaced two breaking (`P0`) and three degrading (`P1`) findings while preserving substantial pre-existing operator work in progress:
