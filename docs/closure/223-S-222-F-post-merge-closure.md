@@ -12,7 +12,7 @@ docline:
   shipment_id: 223-S
   feature_id: 222-F
   merge_commit: bd30d69d9e1da1bbe5c4816aee3022d25c8770c7
-  close_path: safe-close
+  close_path: shipment-ship
   close_evidence: docs/closure/evidence/223-S-222-F-ship-evidence.json
   closure_status: READY
   compaction_status: done
@@ -34,7 +34,11 @@ The confirmed implementation merge is
 `main` baseline `4c972d12d48d3b6f1c2ec9e511719db0547d7257`; its second parent
 is the reviewed implementation HEAD. Local `main` was fetched and synchronized
 with `origin/main` by fast-forward to the merge commit before post-merge
-closure work began.
+closure work began. The pre-merge close-state carry-forward commit
+`c25da0ef97b5e6edcaffde131e0392349c79e2e5` was cherry-picked onto the
+post-merge closure branch as `d1d69610` after the merge. The governed
+ShipShipment operation then completed the release; there is no claim that the
+implementation merge itself contained the post-merge archive mutations.
 
 The installed close-bundle binary attempted a generic shipment status move
 during pre-merge closure and correctly failed. That preliminary attempt and
@@ -51,6 +55,10 @@ The pre-merge partial close had already archived `222-F` and
 `222.001-T` through `222.006-T`. The post-merge ShipShipment operation
 reconciled that state, archived `223-S`, and recorded merge proof. Final
 shipment storage status is `archived`, and its `archived_status` is `shipped`.
+The close path is the direct governed `backlogit shipment ship` operation, not
+a claimed safe-close or `shipment-reconcile` sequence. The canonical JSON
+records the successful ShipShipment postconditions, while the earlier failed
+safe-close evidence remains explicitly superseded diagnostic history.
 
 ## Verification and releasability
 
@@ -79,18 +87,19 @@ itself has complete CI and review evidence.
   pass, docs lint remains clean, and no unresolved Copilot threads appear.
 * **Rollback trigger**: A reproduced regression in CLI startup, manifest
   verification, carry-forward validation, or reviewed helper behavior.
-* **Rollback**: Open a separately approved revert of merge
-  `bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`; do not rewrite release or
-  backlog history.
+* **Rollback**: Open a separately approved implementation-only revert of merge
+  `bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`. Verify that `.backlogit/`,
+  archived release state, checkpoint bytes, and foreign WIP remain byte
+  unchanged before staging the revert; do not rewrite release history.
 
 ## Follow-ups and scope boundaries
 
 * `A188DB48`: reconcile protected foreign installer WIP references from
   `grill-me` to `gsd-interview-me` in a separate Stage-owned work unit.
-* The source-GSD task-finish cumulative graph defect remains external.
-* The historical checkpoint schema compatibility product specification remains
-  a pending transfer artifact for the Orchestrator.
-* Live `.backlogit` to `.backlog` migration remains excluded and operator-gated.
+* `FE6A8E5E`: source-GSD task-finish cumulative graph defect.
+* `F862798F`: historical checkpoint schema compatibility product specification
+  transfer for the Orchestrator.
+* `90DA3F46`: separately approved live `.backlogit` to `.backlog` migration.
 
 No foreign WIP, runtime receipts, test graphs, `.kbdb` state, archive
 checkpoint bytes, or checkpoint policy was added to the implementation or
