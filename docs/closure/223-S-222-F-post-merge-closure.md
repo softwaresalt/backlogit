@@ -95,10 +95,11 @@ safe-close evidence remains explicitly superseded diagnostic history.
 | Governed archive close | PASS; merge proof recorded |
 
 The runtime profile declares no runtime validation surfaces and does not
-require additional deployment probes. Operational closure is `READY` because
-the implementation and terminal shipment state are complete. Releasability is
-`READY_WITH_CONDITIONS` for the explicitly tracked source-GSD, transfer, and
-migration follow-ups; those conditions do not block this release.
+require additional deployment probes. Closure and releasability are
+`READY_WITH_CONDITIONS`: implementation CI and review are complete, and all
+four release conditions are recorded in frontmatter with `satisfied: true`.
+Those conditions are capture obligations for deferred work, not unmet
+implementation checks.
 
 ## Monitoring, owner, and rollback
 
@@ -108,12 +109,13 @@ migration follow-ups; those conditions do not block this release.
   pass, docs lint remains clean, and no unresolved Copilot threads appear.
 * **Rollback trigger**: A reproduced regression in CLI startup, manifest
   verification, carry-forward validation, or reviewed helper behavior.
-* **Rollback**: Run an operator-approved
-  `git revert -n -m 1 bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`. Before
-  staging, require `git diff --name-only` to remain outside `.backlogit/`,
-  `docs/closure/`, `.gsd/`, archived checkpoint paths, and all five foreign
-  WIP paths. Any overlap halts the revert; release and backlog history are
-  never rewritten.
+* **Rollback**: Open a separate, operator-approved implementation-only revert
+  work unit. Its patch must be constructed from the reviewed implementation
+  files in merge
+  `bd30d69d9e1da1bbe5c4816aee3022d25c8770c7` and must exclude `.backlogit/`,
+  `docs/closure/`, `.gsd/`, archived checkpoint paths, and all foreign WIP
+  paths. A full `git revert` is not authorized if its diff includes any
+  excluded path; release and backlog history are never rewritten.
 
 ## Follow-ups and scope boundaries
 

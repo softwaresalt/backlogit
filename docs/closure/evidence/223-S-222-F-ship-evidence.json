@@ -10,7 +10,7 @@
   "operator_authorization": {
     "actor": "operator",
     "merge_commit_sha": "bd30d69d9e1da1bbe5c4816aee3022d25c8770c7",
-    "recorded_at": "2026-12-01T18:49:17Z",
+    "recorded_at": "2026-12-01T17:08:28Z",
     "scope": "shipment 223-S post-merge ShipShipment transition",
     "summary": "Explicitly authorized governed backlogit shipment ship after PR 676 merge; generic shipment status updates and precondition bypasses remained prohibited."
   },
@@ -20,6 +20,11 @@
   "shipment_id": "223-S",
   "shipment_status": "shipped",
   "source": "governed ShipShipment CLI result",
+  "supersedes": {
+    "reason": "pre-merge close-bundle ordering defect",
+    "path": "docs/closure/evidence/223-S-222-F-close-evidence.json",
+    "verdict": "failed_diagnostic_only"
+  },
   "terminal_storage": {
     "222-F": "archived/done",
     "223-S": "archived/shipped"
