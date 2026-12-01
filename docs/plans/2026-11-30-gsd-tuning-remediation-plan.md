@@ -7,6 +7,8 @@ source: docs/plans/2026-11-30-gsd-tuning-remediation-plan.md
 title: 'Plan: 2026-11-30 GSD 1.6.0 Harness Tuning Remediation (TUNE-001 through TUNE-005)'
 ---
 
+# Plan: 2026-11-30 GSD 1.6.0 Harness Tuning Remediation
+
 ## Source
 
 * Deliberation artifact: [2026-11-30 GSD 1.6.0 Harness Tuning Remediation Deliberation](../decisions/2026-11-30-gsd-tuning-remediation-deliberation.md)
