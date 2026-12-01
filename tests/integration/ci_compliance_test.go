@@ -300,8 +300,12 @@ func TestGitAttributesPathSpecificLFRules(t *testing.T) {
 		"docs/memory/2026-11-30/2026-11-30-tune-harness-proposal-memory.md text eol=lf",
 	}
 
+	normalized := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	normalized = strings.TrimSuffix(normalized, "\r")
+	assert.Contains(t, strings.Split(normalized, "\n"), ".gitattributes text eol=lf")
+
 	var actual []string
-	for _, line := range strings.Split(string(raw), "\n") {
+	for _, line := range strings.Split(normalized, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
 			continue

@@ -3,6 +3,7 @@
 # handling deterministic and repo-controlled rather than dependent on each
 # contributor's core.autocrlf setting, preventing spurious CRLF/LF churn.
 * text=auto
+.gitattributes text eol=lf
 .golangci.yml text eol=lf
 .gsd/carry-forward.yaml text eol=lf
 .gsd/tuning-reports/2026-11-30-tuning-report.md text eol=lf
