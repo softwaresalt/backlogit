@@ -69,10 +69,10 @@ The pre-merge partial close had already archived `222-F` and
 `222.001-T` through `222.006-T`. The post-merge ShipShipment operation
 reconciled that state, archived `223-S`, and recorded merge proof. Final
 shipment storage status is `archived`, and its `archived_status` is `shipped`.
-The operator's shipment-scoped authority is durably recorded in
-`.backlogit/logs/223-S.jsonl` as
-`OPERATOR_POST_MERGE_SHIPSHIP_AUTHORIZED_223S`, bound to merge proof
-`bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`.
+The operator's shipment-scoped authority is durably recorded in the
+`operator_authorization` object of
+[223-S ship evidence](evidence/223-S-222-F-ship-evidence.json), bound to merge
+proof `bd30d69d9e1da1bbe5c4816aee3022d25c8770c7`.
 The close path is the direct governed `backlogit shipment ship` operation, used
 under the operator's explicit post-merge correction after close-bundle's
 pre-merge ordering defect. It is not represented as a safe-close or

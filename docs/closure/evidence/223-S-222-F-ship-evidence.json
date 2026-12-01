@@ -7,6 +7,13 @@
   "commit_sha": "bd30d69d9e1da1bbe5c4816aee3022d25c8770c7",
   "feature_id": "222-F",
   "operation": "backlogit shipment ship",
+  "operator_authorization": {
+    "actor": "operator",
+    "merge_commit_sha": "bd30d69d9e1da1bbe5c4816aee3022d25c8770c7",
+    "recorded_at": "2026-12-01T18:49:17Z",
+    "scope": "shipment 223-S post-merge ShipShipment transition",
+    "summary": "Explicitly authorized governed backlogit shipment ship after PR 676 merge; generic shipment status updates and precondition bypasses remained prohibited."
+  },
   "postcondition_verdict": "pass",
   "returned_ids": [],
   "schema_version": 1,
