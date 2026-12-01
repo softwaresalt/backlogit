@@ -8,8 +8,10 @@ package integration_test
 import (
 	"bufio"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -226,6 +228,59 @@ func countActionUses(wf ciWorkflow, action string) int {
 		}
 	}
 	return count
+}
+
+func TestGolangCILintConfigCompatibility(t *testing.T) {
+	root := findRepoRoot(t)
+	path := filepath.Join(root, ".golangci.yml")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.False(t, strings.ContainsRune(string(raw), '\r'), "golangci config must use LF")
+	require.False(t, len(raw) >= 3 && string(raw[:3]) == "\xEF\xBB\xBF", "golangci config must not have a BOM")
+
+	var config struct {
+		Version string `yaml:"version"`
+		Run     struct {
+			Timeout string `yaml:"timeout"`
+		} `yaml:"run"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &config))
+	assert.Equal(t, "2", config.Version)
+	assert.Equal(t, "5m", config.Run.Timeout)
+
+	executable := "golangci-lint"
+	if runtime.GOOS == "windows" {
+		executable += ".exe"
+	}
+
+	t.Run("v1 config path", func(t *testing.T) {
+		v1 := filepath.Join(root, ".bin", executable)
+		if _, statErr := os.Stat(v1); os.IsNotExist(statErr) {
+			t.Skip("local golangci-lint v1 binary is not available")
+		} else {
+			require.NoError(t, statErr)
+		}
+
+		cmd := exec.CommandContext(t.Context(), v1, "config", "path")
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "golangci-lint v1 config path failed: %s", out)
+		assert.Contains(t, strings.ReplaceAll(string(out), "\\", "/"), ".golangci.yml")
+	})
+
+	t.Run("v2 config verify", func(t *testing.T) {
+		v2 := filepath.Join(root, ".gsd", "runtime", "tools", executable)
+		if _, statErr := os.Stat(v2); os.IsNotExist(statErr) {
+			t.Skip("local golangci-lint v2 binary is not available")
+		} else {
+			require.NoError(t, statErr)
+		}
+
+		cmd := exec.CommandContext(t.Context(), v2, "config", "verify")
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "golangci-lint v2 config verify failed: %s", out)
+	})
 }
 
 // --- F013.T001.ST001: Tag trigger uses glob, not regex ---
