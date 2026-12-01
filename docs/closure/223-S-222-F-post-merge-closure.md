@@ -34,11 +34,12 @@ The confirmed implementation merge is
 `main` baseline `4c972d12d48d3b6f1c2ec9e511719db0547d7257`; its second parent
 is the reviewed implementation HEAD. Local `main` was fetched and synchronized
 with `origin/main` by fast-forward to the merge commit before post-merge
-closure work began. The pre-merge close-state carry-forward commit
-`c25da0ef97b5e6edcaffde131e0392349c79e2e5` was cherry-picked onto the
-post-merge closure branch as `d1d69610` after the merge. The governed
-ShipShipment operation then completed the release; there is no claim that the
-implementation merge itself contained the post-merge archive mutations.
+closure work began. After the merge, the pre-existing archive mutations from
+the partial close attempt were captured on the still-existing feature worktree
+as `c25da0ef97b5e6edcaffde131e0392349c79e2e5`. That commit was then
+cherry-picked onto the post-merge closure branch as `d1d69610`. The governed
+ShipShipment operation followed and archived the shipment; there is no claim
+that implementation merge `bd30d69d` itself contained these closure mutations.
 
 The installed close-bundle binary attempted a generic shipment status move
 during pre-merge closure and correctly failed. That preliminary attempt and
@@ -55,8 +56,10 @@ The pre-merge partial close had already archived `222-F` and
 `222.001-T` through `222.006-T`. The post-merge ShipShipment operation
 reconciled that state, archived `223-S`, and recorded merge proof. Final
 shipment storage status is `archived`, and its `archived_status` is `shipped`.
-The close path is the direct governed `backlogit shipment ship` operation, not
-a claimed safe-close or `shipment-reconcile` sequence. The canonical JSON
+The close path is the direct governed `backlogit shipment ship` operation, used
+under the operator's explicit post-merge correction after close-bundle's
+pre-merge ordering defect. It is not represented as a safe-close or
+`shipment-reconcile` sequence. The canonical JSON
 records the successful ShipShipment postconditions, while the earlier failed
 safe-close evidence remains explicitly superseded diagnostic history.
 
@@ -75,9 +78,10 @@ safe-close evidence remains explicitly superseded diagnostic history.
 | Governed archive close | PASS; merge proof recorded |
 
 The runtime profile declares no runtime validation surfaces and does not
-require additional deployment probes. Releasability is `READY_WITH_CONDITIONS`
-only because deferred non-shipment work remains visible; the implementation
-itself has complete CI and review evidence.
+require additional deployment probes. Operational closure is `READY` because
+the implementation and terminal shipment state are complete. Releasability is
+`READY_WITH_CONDITIONS` for the explicitly tracked source-GSD, transfer, and
+migration follow-ups; those conditions do not block this release.
 
 ## Monitoring, owner, and rollback
 
@@ -100,6 +104,16 @@ itself has complete CI and review evidence.
 * `F862798F`: historical checkpoint schema compatibility product specification
   transfer for the Orchestrator.
 * `90DA3F46`: separately approved live `.backlogit` to `.backlog` migration.
+
+`A188DB48`, `FE6A8E5E`, `F862798F`, and `90DA3F46` are closure follow-ups and
+residual risks, not shipment deliverables. The historical checkpoint product
+spec named by `F862798F` is intentionally absent from this repository; its
+absence is the reason for the transfer follow-up and not an assertion that the
+artifact was delivered here.
+
+`222-F` carries no `source_stash_id` or linked `source_deliberation_id`
+frontmatter field. Its durable planning provenance is the reviewed deliberation
+`docs/decisions/2026-11-30-gsd-tuning-remediation-deliberation.md`.
 
 No foreign WIP, runtime receipts, test graphs, `.kbdb` state, archive
 checkpoint bytes, or checkpoint policy was added to the implementation or
