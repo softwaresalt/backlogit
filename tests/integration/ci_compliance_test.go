@@ -284,6 +284,7 @@ func TestGolangCILintConfigCompatibility(t *testing.T) {
 	lintStep := findStep(t, workflow.Jobs["test"], "Lint")
 	assert.Contains(t, lintStep.Uses, "golangci/golangci-lint-action@")
 	assert.Equal(t, "v2.13.2", requireYAMLString(t, lintStep.With["version"], "lint action version"))
+	assert.Equal(t, "goinstall", requireYAMLString(t, lintStep.With["install-mode"], "lint action install mode"))
 }
 
 // --- F013.T001.ST001: Tag trigger uses glob, not regex ---

@@ -113,6 +113,7 @@ jobs:
         with:
           version: v2.13.2
           args: --timeout=5m
+          install-mode: goinstall
       - name: Vet
         if: needs.changes.outputs.code != 'false' || needs.changes.outputs.plugin_bundle != 'false'
         run: go vet ./...
