@@ -1,9 +1,13 @@
 ---
-title: "Backlogit requirements: task artifact schema 2 and version dependency wiring"
-description: "Top-level task sizing and allowed_files fields, migration, a compatibility barrier and a schema verifier"
-created_at: "2026-12-24T19:07:56Z"
+chunk_strategy: h1-h2-h3
+description: Top-level task sizing and allowed_files fields, migration, a compatibility barrier and a schema verifier
 doc_type: design
+docline:
+    created_at: "2026-12-24T19:07:56Z"
+ingested_at: "2026-12-24T22:57:42Z"
+schema_version: "1.0"
 source: docs/design-docs/backlogit-task-schema-v2-requirements.md
+title: 'Backlogit requirements: task artifact schema 2 and version dependency wiring'
 ---
 
 Supersedes `backlogit-allowed-files-requirements.md`. Source examined: `softwaresalt/backlogit` v1.13.0
