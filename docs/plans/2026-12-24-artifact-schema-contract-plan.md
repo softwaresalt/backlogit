@@ -60,20 +60,41 @@ Out of scope: GSD delivery-order steps 2 and 4, section 6.3 (V7 to V9) and secti
 * One write gate re-reads the requirement (and, from R4, the migration journal), so a
   server opened earlier cannot keep writing. It runs on every non-reentrant acquisition in
   both `lockArtifactMutation` and `lockArtifactMutations` (which does not call the former),
-  and in `CreateArtifact`. Writers that take neither lock call it explicitly: move
+  and in `CreateArtifact`. Writers that today take neither lock call it explicitly: move
   relocation, import migration, doctor repair, delete, queue-layout migration and legacy
-  stamping. Section writers
+  stamping (A25, A26 and D19 give them the exclusion locks below). Section writers
   go through one core section-rewrite operation. Migration and rollback pass the gate with
   an unexported context token bound to their journal ID
 * MCP starts even on an unsupported workspace. Only `backlogit_get_version`,
   `backlogit_schema_show` and `backlogit_schema_verify` answer; other tools return
   `workspace_schema_unsupported` with `required`, `supported`, `tool_version` and the next
   step. Record refusals return `artifact_schema_unsupported` with `id`, `path` and value
-* No new shared or exclusive workspace lock is introduced. Migration relies on a journal
-  written first, per-record mutation locks with a pre-image hash check, a convergent
-  re-run and the V6 stop-all-servers procedure
+* No new workspace lock is introduced. Migration reuses the lifecycle global lock and the
+  ID allocator lock, and also relies on a journal written first, per-record mutation locks
+  with a pre-image hash check, a convergent re-run and the V6 stop-all-servers procedure
+* Creation and migration exclude each other. Apply, rollback and legacy stamping take the
+  lifecycle global lock (without running pending shipment recovery, so preflight can see
+  and refuse pending operation journals), then the ID allocator lock, before preflight and
+  inventory capture, and hold both until the run returns. Taking the allocator lock drains
+  in-flight creates. `CreateArtifact` (create, shipment create, deliberate, harvest, import,
+  reconstitute) runs the gate and reads the new record's stamp after it acquires the
+  allocator lock and before it allocates an ID or writes. Writers that relocate, rename or
+  remove a record (delete, move and relocation, import migration, doctor repair,
+  queue-layout migration) take the lifecycle global lock before the gate; adopt, unarchive
+  and reconstitute already do. Writers that only rewrite a record in place keep their
+  artifact lock; migration takes it per record, and the stamp-lowering guard (INV2) refuses
+  a write built from a pre-migration load
+* Exclusion waits are bounded (3 seconds for lifecycle global, 30 for the allocator), so a
+  concurrent writer fails closed, or proceeds after the run and follows the new requirement.
+  A crash leaves the journal, and the gate refuses. A 1.13.0 process is only partly
+  excluded: it holds the allocator lock while creating, but one already waiting for that
+  lock can write an unstamped record after the run; the convergent re-run converts it and
+  V6 remains required. The workspace-directory rename moves the lock files themselves, so
+  it only refuses while a migration journal exists and relies on V6 otherwise
 * Lock order follows `docs/design-docs/artifact-mutation-lock-order.md`: lifecycle global
-  (where the writer takes it), then C (item log), then B (artifact mutation). A planned
+  (where the writer takes it), then the ID allocator lock (where held), then C (item log),
+  then B (artifact mutation). No writer requests lifecycle global while it holds the
+  allocator lock. A planned
   writer that appends an item-log event takes C before B and appends under the held C; it
   never requests C while holding B. `lockArtifactMutations` takes lifecycle global itself,
   so a writer that uses it takes global before C. A writer that appends no event takes no
@@ -101,14 +122,14 @@ warnings. `internal/schemacontract` owns both commands; `internal/core` never im
 | V1 | B03, B04, D02 |
 | V2 | A17, A18, A20, A21 |
 | V3 | B05 to B08, D13, D14 |
-| V4, V5, V6 | A19 to A22, D01, D06, D08, D16, D17, D18 |
+| V4, V5, V6 | A19 to A22, D01, D06, D08, D16, D17, D18, D19 |
 | F1 to F4 | C01 to C05, C08 |
 | F5 | B09, C19 |
 | F6, F7 | C09 (RD1) |
 | A1 to A5 | C02, C03, C10 to C12 |
 | W1 to W4 | C08, C10 to C12, C16 to C18 |
 | R1, R2, R3 | C07, C13 to C15 |
-| M1 to M8 | C10, D02 to D12, D18 |
+| M1 to M8 | C10, D02 to D12, D18, D19 |
 | B1, B2 | A01, A02, C03, C04 |
 | B3 | B01, B02, B06 |
 | B4 | A01 |
@@ -162,12 +183,12 @@ docs/cli-reference`.
 | A18 | `init` writes the record only when it creates `config.yaml` | `internal/cli/root.go`, `internal/config/defaults.go` | Re-running `init` on a legacy workspace changes nothing | S / medium / HA |
 | A19 | Custom `bug_level` type parsing `N-schemaM`; level stays `int` | `internal/config/schema.go`, `internal/config/loader.go` | `3-schema2` gives level 3, schema 2; junk rejected | S / medium / HA |
 | A20 | Fail closed on open; checkpoint cleanup propagates the error instead of defaulting retention | `internal/config/loader.go`, `internal/cli/checkpoint.go` | Open and cleanup refuse; nothing written | S / medium / HA |
-| A21 | Write gate on non-reentrant acquisition in both lock functions and in `CreateArtifact` | `internal/core/shipment.go`, `internal/core/artifacts.go` | Workspace opened before the record changes is refused on create, update, claim, archive, unarchive and adopt | S / medium / HA |
+| A21 | Write gate on non-reentrant acquisition in both lock functions and in `CreateArtifact`, where it runs after the ID allocator lock is acquired | `internal/core/shipment.go`, `internal/core/artifacts.go` | Workspace opened before the record changes is refused on create, update, claim, archive, unarchive and adopt; a change made while a create waits for the allocator lock is refused | S / medium / HA |
 | A22 | MCP cold start, per-call recheck, exempt tools, error codes | `internal/cli/root.go`, `internal/mcp/server.go`, `internal/mcp/errors.go` | stdio and daemon start on a newer or invalid-record workspace; codes asserted | M / medium / HA |
 | A23 | Write-path survival matrix (acceptance 11) | `tests/integration/artifact_schema_stamp_test.go` | Every write path stamps; newer is indexed, not rewritable | M / medium / none |
 | A24 | CLI, MCP and template section writers use the A07 operation | `internal/cli/update.go`, `internal/mcp/tools.go`, `internal/core/templates/service.go` | Each surface stamps and refuses alike | S / low / HA |
-| A25 | Gate and guard the writers that take neither lock: move relocation (reload and write under the lock), import migration, doctor repair, delete | `internal/cli/move.go`, `internal/cli/migrate.go`, `internal/core/doctor.go`, `internal/core/delete_crashsafe_042.go` | Table: each is refused on a changed requirement with files unchanged | M / medium / HA |
-| A26 | Gate the remaining unlocked writers: gate and artifact lock in `core.RelocateArtifactFile` (covers CLI move, import migration and MCP move), MCP delete through `core.DeleteArtifact`, gate on queue-layout migration and rollback renames | `internal/core/relocate.go`, `internal/mcp/tools.go`, `internal/core/migrate_queue.go` | Table: each is refused on a changed requirement with files unchanged; no MCP handler removes an artifact file directly | S / medium / HA |
+| A25 | Gate and guard the writers that take neither lock: move relocation (reload and write under the lock), import migration, doctor repair, delete; each takes the lifecycle global lock before the gate | `internal/cli/move.go`, `internal/cli/migrate.go`, `internal/core/doctor.go`, `internal/core/delete_crashsafe_042.go` | Table: each is refused on a changed requirement with files unchanged and waits while the lifecycle global lock is held | M / medium / HA |
+| A26 | Gate the remaining unlocked writers: gate and `lockArtifactMutations` (lifecycle global, then artifact lock) in `core.RelocateArtifactFile` (covers CLI move, import migration and MCP move), MCP delete through `core.DeleteArtifact`, lifecycle global lock and gate on queue-layout migration and rollback renames | `internal/core/relocate.go`, `internal/mcp/tools.go`, `internal/core/migrate_queue.go` | Table: each is refused on a changed requirement with files unchanged and waits while the lifecycle global lock is held; no MCP handler removes an artifact file directly | S / medium / HA |
 
 R1 dependencies: A02 after A01; A03 and A04 after A02; A05, A06, A07 after A03; A08 after
 A03 and A04; A09 after A08; A10, A11, A12 after A09; A13 after A04; A14, A15 after A02;
@@ -219,7 +240,7 @@ released without R4.
 | C17 | Survival: archive, unarchive, reconcile, sync | `tests/integration/schema2_archive_survival_test.go` | Same assertion | S / medium / none |
 | C18 | Survival: claim, block, unblock, return, ship, cascade close, reconstitute, custody | `tests/integration/schema2_shipment_survival_test.go` | Same assertion, on indexed items | M / medium / none |
 | C19 | Schema 2 JSON Schema and fixtures; stamp required to be 2 | `schemas/artifact/2.schema.json`, `internal/schemacontract/testdata` | Schema and Go agree | S / medium / none |
-| C20 | One stamp-for-new-record function, reading the workspace requirement, used by every creator | `internal/models/artifact_schema.go`, `internal/core/artifacts.go`, `internal/core/shipment_reconstitute_exec.go` | Under the test seam, created and reconstituted records follow the workspace | S / medium / HA |
+| C20 | One stamp-for-new-record function, reading the workspace requirement under the creator's exclusion lock (allocator lock in `CreateArtifact`, lifecycle global in reconstitute), used by every creator | `internal/models/artifact_schema.go`, `internal/core/artifacts.go`, `internal/core/shipment_reconstitute_exec.go` | Under the test seam, created and reconstituted records follow the workspace, including a change made while the create waits for the lock | S / medium / HA |
 
 R3 dependencies: C03 after C01 and C02; C04 after C01 and C03; C05 after C04; C06 after
 C01; C07 after C03 and C04; C08 after C04 and C06; C09 after C03; C10 after C06, C09 and
@@ -245,14 +266,15 @@ C04 and C07; C16 and C17 after C08 and C10; C18 after C08, C10 and C07; C19 afte
 | D13 | Verify location checks: dual values, legacy keys, non-archived stamp other than 2, non-task sizing as warning | `internal/schemacontract/verify.go` | Each code reproduced; archived legacy passes | S / medium / HA |
 | D14 | Verify values and audit: invalid fields; audited field now missing; warnings for `allowed_files` differing from the last audited value and `audit_unavailable` when logs are absent (RD12) | `internal/schemacontract/verify.go` | Stripped field detected (acceptance 7); cleared field not flagged | M / medium / HA |
 | D15 | Inject failure at every boundary of apply and rollback, with merge-mixed fixtures; all seven keys survive apply and resume | `tests/integration/migrate_artifact_schema_interrupt_test.go` | Every state resumes or rolls back; the barrier is present whenever any item may hold schema 2 fields | M / medium / none |
-| D16 | Compatibility test behind a `compat` build tag against 1.13.0 and the first stamping release, including interrupted states (acceptance 4, 5). The two states before the barrier is written and after rollback removes it are exempt and assert no schema 2 fields exist | `tests/compat/old_binary_test.go` | Refusal and no item change; SHA-256 committed in repo, verified before execution | M / medium / none |
-| D17 | Required CI step: fetch into an ignored workspace directory, `contents: read`, no secrets; verify the downloaded 1.13.0 binary against the committed SHA-256 pin before extracting or executing it, failing closed on a missing pin, a missing binary or a mismatch | `.github/workflows/ci.yml` | Step fails, never skips; nothing from the download runs before the pin check | S / low / none |
-| D18 | Migration guide, frontmatter and SQL reference, `json_extract` release note, stop-all-servers step, recovery including removal of the untracked record file | `docs/design-docs/artifact-schema-migration.md` | Docline and markdown gates pass | S / trivial / none |
+| D16 | Compatibility test behind a `compat` build tag against 1.13.0 and the first stamping release, including interrupted states (acceptance 4, 5). Both binaries are pinned by version, asset name and SHA-256 in a committed pin file. Prerequisite: the first train (R1 plus R2) is published as a release. The two states before the barrier is written and after rollback removes it are exempt and assert no schema 2 fields exist | `tests/compat/old_binary_test.go`, `tests/compat/testdata/old_binary_pins.json` | Refusal and no item change; each binary's SHA-256 verified against its pin before execution; a missing pin or binary fails, never skips | M / medium / none |
+| D17 | Required CI step: fetch both pinned release binaries (1.13.0 and the first stamping release) into an ignored workspace directory, `contents: read`, no secrets; verify both against the committed pins before either is made executable or run, failing closed on a missing pin, a missing binary or a mismatch | `.github/workflows/ci.yml` | Step fails, never skips; nothing from the download runs before both pin checks | S / low / none |
+| D18 | Migration guide, frontmatter and SQL reference, `json_extract` release note, stop-all-servers step, recovery including removal of the untracked record file, and the allocator lock's position in the lock-order contract | `docs/design-docs/artifact-schema-migration.md`, `docs/design-docs/artifact-mutation-lock-order.md` | Docline and markdown gates pass | S / trivial / none |
+| D19 | Creation exclusion: apply, rollback and legacy stamping take the lifecycle global lock (no pending recovery) then the ID allocator lock before preflight and hold both until they return; the workspace-directory rename refuses while a migration journal exists | `internal/core/migrate_artifact_schema.go`, `internal/core/migrate_stamp_legacy.go`, `internal/core/migrate_workspace_dir.go` | Interleaving table (apply, rollback, stamping): a create paused after the gate finishes before inventory capture and is in the inventory; a create started during the run waits or fails closed and never writes a stale stamp | M / medium / HA |
 
 R4 dependencies: D02 after D01; D03, D04, D13 after D02; D05 after D01; D06 after D05;
 D07 after D02 and D05; D08 after D07, D05 and D06; D09 after D08; D10 after D08; D11 after D02 and
-D06; D12 after D11; D14 after D13; D15 after D09, D10 and D04; D16 after D15; D17 after D16; D18 after
-D09, D10, D12 and D14.
+D06; D12 after D11; D14 after D13; D19 after D08, D10 and D11; D15 after D09, D10, D04 and D19;
+D16 after D15; D17 after D16; D18 after D09, D10, D12, D14 and D19.
 
 ## Dependency Graph
 
@@ -267,6 +289,15 @@ states the condition; GSD does not scan queue descriptions, so the label carries
 enforcement. `backlogit shipment claim` does not check holds. To lift it, the operator
 records the release evidence in a comment and removes both the clause and the label.
 
+R4 also needs the first release train to be published, because D16 and D17 run its release
+binary. Releases are cut by pushing a `v*.*.*` tag, so shipping R1 and R2 does not by itself
+create one. The R4 shipment `227-S` carries the same kind of hold
+(`hold:first-stamping-release`). To lift it, the operator records the release version and
+the `backlogit-linux-amd64` SHA-256 in a comment, then removes the clause and the label. If
+no release exists, the operator tags the `225-S` merge commit on `main`, so the release
+holds R1 and R2 only. Until the asset can be fetched and verified, D16 stays blocked and
+R4 does not release. A locally built binary is not a substitute.
+
 ## Decisions and Rationale
 
 * Four release units: smaller reviews, each mergeable to `main` without changing schema 1
@@ -275,7 +306,8 @@ records the release evidence in a comment and removes both the clause and the la
   binaries
 * Refuse on invalid stamp: F4 forbids coercing or dropping
 * No new workspace lock: it would add lock-order edges across shipment, artifact and log
-  locks; the journal, per-record locks, hash check and V6 cover the window
+  locks. Reusing lifecycle global and the ID allocator lock excludes creators; the journal,
+  per-record locks, hash check and V6 cover the rest
 * `migrate` stays CLI-only: it is destructive and needs a human at the terminal
 * A test-only JSON Schema library: without it the published schema is untested. Verify the
   module source before pinning
@@ -290,7 +322,8 @@ records the release evidence in a comment and removes both the clause and the la
 | Installed pinned binary strips stamps | Harmless in schema 1; the barrier protects schema 2 |
 | A claimed task is moved back to `queued` to widen `allowed_files` without a reason | Accepted per A5; every edit is audited with old and new values (RD12) |
 | Item logs are gitignored, so audit checks are local only | `audit_unavailable` warning (D14) |
-| Small write race between the gate check and a concurrent migration | Hash check, convergent re-run, V6 |
+| A write prepared before the migration lands after it | Creation and migration exclusion (D19, INV9), gate after lock acquisition, stamp-lowering guard |
+| A 1.13.0 process already waiting for the allocator lock writes after the run | Convergent re-run, `schema verify`, V6 |
 | Dormant branch `softwaresalt-shipment-branch-binding` edits `artifacts.go`, `shipment.go`, `cli/shipment.go`, `mcp/tools.go` | Expect conflicts; do not merge or modify the branch |
 | Related stash `19B58541` (missing final newline) touches `SerializeFrontmatter` | Not in scope |
 
@@ -364,6 +397,7 @@ fixes and line-ending renormalization.
 | INV6 | The journal is written before the barrier and removed after it; the barrier precedes the first field move and outlives the last | D05, D08, D10, D15 |
 | INV7 | Every earlier artifact stays readable and indexed | A01 |
 | INV8 | No planned writer requests the item-log lock (C) while holding the artifact lock (B) | C08, C10 |
+| INV9 | While apply, rollback or legacy stamping runs, no binary that carries the gate creates, relocates or removes a record, and no create prepared before the run writes after it with the old requirement | A21, A25, A26, C20, D19 |
 
 ### Added Requirements
 
@@ -383,16 +417,18 @@ fixes and line-ending renormalization.
 | Run migration on a real workspace (D09) | destructive | Operator approval, stopped servers, clean tree, dry run | `--artifact-schema` rollback, or an approved `git restore` plus removal of the record file |
 | Run rollback (D10) | destructive | Same as migration | Re-run migration |
 | Run legacy stamping (D12) | destructive, additive | Operator approval, clean tree, dry run | Approved `git restore` of listed files |
-| Download released binaries in CI (D17) | medium: supply chain | Merge review | Pinned version and SHA-256; job fails on mismatch |
+| Download released binaries in CI (D17) | medium: supply chain | Merge review | Both releases pinned by version and SHA-256; job fails on a missing pin or binary or a mismatch |
 
 ### Monitoring and Checkpoints
 
-* Blocked path: if the 1.13.0 asset cannot be fetched or verified, D16 is blocked and R4
-  does not release
+* Blocked path: if the first-train release is not published, or either pinned asset (1.13.0
+  or the first stamping release) cannot be fetched or verified, D16 is blocked and R4 does
+  not release. Neither the test nor the CI step skips
 * Monitoring: `schema verify` findings, skipped-file warnings and refusal events
 * Human checkpoints: before releasing the first train (GSD prerequisite noted), before
-  starting R3 (GSD step 2 released, then lift the `226-S` hold) and before any real
-  migration
+  starting R3 (GSD step 2 released, then lift the `226-S` hold), before starting R4
+  (first-train release published, version and SHA-256 recorded, then lift the `227-S` hold)
+  and before any real migration
 
 ### Review-Gate Notes
 
@@ -416,6 +452,12 @@ These edits were not re-reviewed by the plan-review personas.
 * `--confirm` refusal is now an acceptance check on D09, D10 and D12; D12 also keeps the
   active-workspace refusal
 * The two release-train review comments are declined and captured as stash `BEE236AD`
+* Creation and migration exclusion (third review round): apply, rollback and legacy stamping
+  hold the lifecycle global and ID allocator locks from before preflight until they return
+  (new unit D19, INV9). A21 and C20 place the gate and stamp read after the allocator lock;
+  A25 and A26 put delete, relocation and queue-layout renames under lifecycle global
+* D16 and D17 now pin and verify both old binaries. Publishing the first train is a stated
+  D16 prerequisite, enforced by a hold on `227-S`
 
 ## Plan Review
 
