@@ -135,8 +135,9 @@ and after R4; a hotfix needed in between is cut from the last release tag.
 
 ## Unresolved Questions
 
-None block planning. The external ordering between R3 and GSD step 2 is a manual gate,
-recorded in the plan and on the R3 release unit.
+None block planning. The external ordering between R3 and GSD step 2 is enforced as a hold
+on the R3 shipment (`hold:gsd-step-2` label and `HOLD:` clause), which GSD's pre_claim
+gate honors.
 
 ## Risks and Mitigations
 

@@ -15,11 +15,14 @@ title: 'Stage memory: DE4988CC artifact schema contract, staged as 224-S to 227-
 * Plan: `docs/plans/2026-12-24-artifact-schema-contract-plan.md`
 * Plan review: attempt 1 FAIL, attempt 2 FAIL, attempt 3 `ADVISORY` with no P0 or P1.
   The operator confirmed on 2026-12-24T22:26Z ("Plan approved.")
-* Harvest complete: features `223-F` to `226-F`, 73 tasks, 101 dependency edges, every task
+* Harvest complete: features `223-F` to `226-F`, 74 tasks, 103 dependency edges, every task
   sized with complexity and one `harness-surface` label
-* Queued shipments: `224-S` (R1, 26 items), `225-S` (R2, 11), `226-S` (R3, 21), `227-S`
+* Queued shipments: `224-S` (R1, 27 items), `225-S` (R2, 11), `226-S` (R3, 21), `227-S`
   (R4, 19), chained with `blocks` edges. `224-S` carries `dag-root`
-* `226-S` carries a manual external gate: GSD delivery-order step 2 (stash `3358D040`)
+* `226-S` is on hold for GSD delivery-order step 2 (stash `3358D040`): label
+  `hold:gsd-step-2` fails GSD `hold_eligibility`; a description clause alone does not
+* PR #679 review follow-up: added `223.026-T` (A26), fixed the D10 rollback order and the
+  D17 checksum requirement
 * `DE4988CC` was harvested into `223-F`
 * Follow-up stash entries: `A7E54EC8` (hack retirement), `3358D040` (GSD prerequisites),
   `D6594A47` (reconcile keys dropped by the rebuild writer)

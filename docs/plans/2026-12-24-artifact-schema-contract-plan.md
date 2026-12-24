@@ -61,7 +61,8 @@ Out of scope: GSD delivery-order steps 2 and 4, section 6.3 (V7 to V9) and secti
   server opened earlier cannot keep writing. It runs on every non-reentrant acquisition in
   both `lockArtifactMutation` and `lockArtifactMutations` (which does not call the former),
   and in `CreateArtifact`. Writers that take neither lock call it explicitly: move
-  relocation, import migration, doctor repair, delete and legacy stamping. Section writers
+  relocation, import migration, doctor repair, delete, queue-layout migration and legacy
+  stamping. Section writers
   go through one core section-rewrite operation. Migration and rollback pass the gate with
   an unexported context token bound to their journal ID
 * MCP starts even on an unsupported workspace. Only `backlogit_get_version`,
@@ -86,7 +87,7 @@ warnings. `internal/schemacontract` owns both commands; `internal/core` never im
 
 | Requirement | Units |
 | --- | --- |
-| S1, S2, S4, S5, S6, S8 | A02 to A14, A23, D02 |
+| S1, S2, S4, S5, S6, S8 | A02 to A14, A23 to A26, D02 |
 | S3 | B09, C19 (RD3) |
 | S7 | A02, A15, A16 |
 | S9 | External (GSD); A02 and B03 supply the data |
@@ -159,12 +160,13 @@ docs/cli-reference`.
 | A23 | Write-path survival matrix (acceptance 11) | `tests/integration/artifact_schema_stamp_test.go` | Every write path stamps; newer is indexed, not rewritable | M / medium / none |
 | A24 | CLI, MCP and template section writers use the A07 operation | `internal/cli/update.go`, `internal/mcp/tools.go`, `internal/core/templates/service.go` | Each surface stamps and refuses alike | S / low / HA |
 | A25 | Gate and guard the writers that take neither lock: move relocation (reload and write under the lock), import migration, doctor repair, delete | `internal/cli/move.go`, `internal/cli/migrate.go`, `internal/core/doctor.go`, `internal/core/delete_crashsafe_042.go` | Table: each is refused on a changed requirement with files unchanged | M / medium / HA |
+| A26 | Gate the remaining unlocked writers: gate and artifact lock in `core.RelocateArtifactFile` (covers CLI move, import migration and MCP move), MCP delete through `core.DeleteArtifact`, gate on queue-layout migration and rollback renames | `internal/core/relocate.go`, `internal/mcp/tools.go`, `internal/core/migrate_queue.go` | Table: each is refused on a changed requirement with files unchanged; no MCP handler removes an artifact file directly | S / medium / HA |
 
 R1 dependencies: A02 after A01; A03 and A04 after A02; A05, A06, A07 after A03; A08 after
 A03 and A04; A09 after A08; A10, A11, A12 after A09; A13 after A04; A14, A15 after A02;
 A16 after A15; A17 after A03; A18 after A17; A19 after A01; A20 after A17 and A19; A21
-after A20 and A08; A22 after A20; A24 after A07; A25 after A21; A23 after A05, A06, A10,
-A11, A12, A13, A24 and A25.
+after A20 and A08; A22 after A20; A24 after A07; A25 after A21; A26 after A25; A23 after
+A05, A06, A10, A11, A12, A13, A24, A25 and A26.
 
 ### R2: contract commands, verifier, schema files and docs
 
@@ -226,22 +228,22 @@ C04 and C07; C16 and C17 after C08 and C10; C18 after C08, C10 and C07; C19 afte
 | D03 | `init` creates schema 2 with the barrier only for a new backlog root (M6, RD10) | `internal/cli/root.go`, `internal/config/defaults.go` | New root verifies clean; legacy root unchanged | M / medium / HA |
 | D04 | Unarchive converts a legacy record in a schema 2 workspace; refuses conflicts (RD6) | `internal/core/archive.go` | Result is schema 2 with no legacy keys | S / medium / HA |
 | D05 | Journal state machine: direction, item IDs, pre and post hashes; written first and removed last; tampered journal fails closed | `internal/core/migrate_artifact_schema_journal.go` | Each state reloads; paths re-resolved from IDs with containment | M / medium / HA |
-| D06 | The A21 and A25 gate refuses writes with a pending journal, before shipment recovery; journal-owner token; `migration_pending` code marked `operator_only` | `internal/core/shipment.go`, `internal/core/workspace.go`, `internal/mcp/errors.go` | Table across every gated writer, including a server opened earlier; owner token passes | M / medium / HA |
+| D06 | The A21, A25 and A26 gate refuses writes with a pending journal, before shipment recovery; journal-owner token; `migration_pending` code marked `operator_only` | `internal/core/shipment.go`, `internal/core/workspace.go`, `internal/mcp/errors.go` | Table across every gated writer, including a server opened earlier; owner token passes | M / medium / HA |
 | D07 | Preflight and dry run: active items, pending operation journals, conflicts, invalid legacy `allowed_files`, unparseable files, symlinks, dirty backlog root in Git (skipped when resuming or rolling back from a valid journal) (M2, M4) | `internal/core/migrate_artifact_schema.go` | Dry run changes nothing and lists every move (acceptance 3) | M / medium / HA |
 | D08 | Apply: journal, barrier, per-record lock and hash check; stamp 2 on non-archived records of every type; convergent on a schema 2 workspace with legacy stragglers (M3, M5) | `internal/core/migrate_artifact_schema.go` | Archived bytes unchanged (acceptance 6); re-run converts merged legacy items | M / medium / HA |
 | D09 | `migrate --artifact-schema 2 [--dry-run]`, `--confirm` for live runs, JSON summary and `slog` events; CLI only, no registry row | `internal/cli/migrate.go` | Unconfirmed live run refused; MCP refusals say `operator_only` | S / low / HA |
-| D10 | Rollback with dry run and `--confirm`: convert every stamp 2 record including archived, re-scan the full inventory, remove barrier, then journal; refuse any `allowed_files`, valid or not, at preflight and again under each record lock (M7) | `internal/core/migrate_artifact_schema.go`, `internal/cli/migrate.go` | Never-migrated archives untouched; round trip restores layout | M / medium / HA |
+| D10 | Rollback with dry run and `--confirm`: write the rollback journal first and retain it, convert every stamp 2 record including archived, re-scan the full inventory, remove the barrier only after the final reverse move and remove the journal last; refuse any `allowed_files`, valid or not, at preflight and again under each record lock (M7) | `internal/core/migrate_artifact_schema.go`, `internal/cli/migrate.go` | Never-migrated archives untouched; round trip restores layout; order follows INV6 | M / medium / HA |
 | D11 | Legacy stamping core: one-line atomic insertion without the rebuild writer, gated, contained, symlinks refused; active refusal; reports unparseable and unstamped schema 2 items (M8) | `internal/core/migrate_stamp_legacy.go` | One added line, CRLF and missing final newline kept, second run no-op | M / medium / HA |
 | D12 | `migrate --stamp-legacy [--dry-run]` with `--confirm` | `internal/cli/migrate.go` | Dry run lists files and changes nothing (acceptance 12) | XS / low / HA |
 | D13 | Verify location checks: dual values, legacy keys, non-archived stamp other than 2, non-task sizing as warning | `internal/schemacontract/verify.go` | Each code reproduced; archived legacy passes | S / medium / HA |
 | D14 | Verify values and audit: invalid fields; audited field now missing; warnings for `allowed_files` differing from the last audited value and `audit_unavailable` when logs are absent (RD12) | `internal/schemacontract/verify.go` | Stripped field detected (acceptance 7); cleared field not flagged | M / medium / HA |
 | D15 | Inject failure at every boundary of apply and rollback, with merge-mixed fixtures; all seven keys survive apply and resume | `tests/integration/migrate_artifact_schema_interrupt_test.go` | Every state resumes or rolls back; the barrier is present whenever any item may hold schema 2 fields | M / medium / none |
 | D16 | Compatibility test behind a `compat` build tag against 1.13.0 and the first stamping release, including interrupted states (acceptance 4, 5). The two states before the barrier is written and after rollback removes it are exempt and assert no schema 2 fields exist | `tests/compat/old_binary_test.go` | Refusal and no item change; SHA-256 committed in repo, verified before execution | M / medium / none |
-| D17 | Required CI step: fetch into an ignored workspace directory, `contents: read`, no secrets; fail on missing or mismatched binary | `.github/workflows/ci.yml` | Step fails, never skips | S / low / none |
+| D17 | Required CI step: fetch into an ignored workspace directory, `contents: read`, no secrets; verify the downloaded 1.13.0 binary against the committed SHA-256 pin before extracting or executing it, failing closed on a missing pin, a missing binary or a mismatch | `.github/workflows/ci.yml` | Step fails, never skips; nothing from the download runs before the pin check | S / low / none |
 | D18 | Migration guide, frontmatter and SQL reference, `json_extract` release note, stop-all-servers step, recovery including removal of the untracked record file | `docs/design-docs/artifact-schema-migration.md` | Docline and markdown gates pass | S / trivial / none |
 
 R4 dependencies: D02 after D01; D03, D04, D13 after D02; D05 after D01; D06 after D05;
-D07 after D02; D08 after D07, D05 and D06; D09 after D08; D10 after D08; D11 after D02 and
+D07 after D02 and D05; D08 after D07, D05 and D06; D09 after D08; D10 after D08; D11 after D02 and
 D06; D12 after D11; D14 after D13; D15 after D09, D10 and D04; D16 after D15; D17 after D16; D18 after
 D09, D10, D12 and D14.
 
@@ -250,8 +252,13 @@ D09, D10, D12 and D14.
 Release units are strictly ordered: R1, R2, R3, R4. Intra-unit edges are listed under each
 table and form no cycle. They are two release trains: R1 plus R2 completes delivery step 1,
 and R3 plus R4 completes step 3. No release is cut between the two units of a train. R3
-also follows GSD delivery-order step 2. That prerequisite is external, so it is a manual
-operator gate and not a backlog `blocks` edge.
+also follows GSD delivery-order step 2. That prerequisite is external, so it is not a
+backlog `blocks` edge. It is enforced as a hold on the R3 shipment `226-S`: the label
+`hold:gsd-step-2` makes `gsd gate pipeline-topology --phase pre_claim` fail
+`hold_eligibility` (`SHIPMENT_ON_HOLD`). The `HOLD:` clause in the shipment description
+states the condition; GSD does not scan queue descriptions, so the label carries the
+enforcement. `backlogit shipment claim` does not check holds. To lift it, the operator
+records the release evidence in a comment and removes both the clause and the label.
 
 ## Decisions and Rationale
 
@@ -376,12 +383,25 @@ fixes and line-ending renormalization.
   does not release
 * Monitoring: `schema verify` findings, skipped-file warnings and refusal events
 * Human checkpoints: before releasing the first train (GSD prerequisite noted), before
-  starting R3 (GSD step 2 released) and before any real migration
+  starting R3 (GSD step 2 released, then lift the `226-S` hold) and before any real
+  migration
 
 ### Review-Gate Notes
 
 Plan review records literal `dispatch_mode:` and `decision:` lines. Code search used direct
 reads because engram was unavailable.
+
+## Post-Approval Amendments
+
+Made on 2026-12-24 after operator approval, in response to the pull request #679 review.
+These edits were not re-reviewed by the plan-review personas.
+
+* D10: rollback order now matches INV6 (journal first and last, barrier after the final
+  reverse move)
+* D17: the committed SHA-256 pin is verified before the downloaded binary runs
+* A26 added, split from A25, so the P2-1 files have an owning task within the size limit
+* R4 dependency summary: D07 also depends on D05
+* The GSD step 2 prerequisite for R3 is now an enforced hold on `226-S`
 
 ## Plan Review
 
@@ -428,8 +448,8 @@ present. The operator confirmed on 2026-12-24T22:26Z with the words "Plan approv
 covering all four release units, the findings below, the requirement-gap resolutions, the
 two additions beyond the requirements and the post-hack design.
 
-The unit tables above are the reviewed revision and were not edited after this attempt.
-Carry these P2 findings into the named tasks at harvest:
+The unit tables were not edited between this attempt and harvest; later edits are listed
+under Post-Approval Amendments. Carry these P2 findings into the named tasks at harvest:
 
 | ID | Unit | Finding and fix |
 | --- | --- | --- |
