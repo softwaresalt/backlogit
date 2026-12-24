@@ -1,10 +1,10 @@
 ---
 chunk_strategy: h1-h2-h3
-description: 'Stage session for stash DE4988CC: plan reviewed to ADVISORY, harvest waiting on operator confirmation.'
+description: 'Stage session for stash DE4988CC: plan approved, harvested into four features and four queued shipments.'
 doc_type: memory
 schema_version: "1.0"
 source: docs/memory/2026-12-24/stage-artifact-schema-contract-memory.md
-title: 'Stage memory: DE4988CC artifact schema contract, awaiting ADVISORY confirmation'
+title: 'Stage memory: DE4988CC artifact schema contract, staged as 224-S to 227-S'
 ---
 
 # Stage memory: DE4988CC artifact schema contract
@@ -14,24 +14,23 @@ title: 'Stage memory: DE4988CC artifact schema contract, awaiting ADVISORY confi
 * Deliberation: `docs/decisions/2026-12-24-artifact-schema-contract-deliberation.md`
 * Plan: `docs/plans/2026-12-24-artifact-schema-contract-plan.md`
 * Plan review: attempt 1 FAIL, attempt 2 FAIL, attempt 3 `ADVISORY` with no P0 or P1.
-  `operator_authorization` is not recorded
-* Harvest, shipment assembly and stash archive have not run. `DE4988CC` stays active
+  The operator confirmed on 2026-12-24T22:26Z ("Plan approved.")
+* Harvest complete: features `223-F` to `226-F`, 73 tasks, 101 dependency edges, every task
+  sized with complexity and one `harness-surface` label
+* Queued shipments: `224-S` (R1, 26 items), `225-S` (R2, 11), `226-S` (R3, 21), `227-S`
+  (R4, 19), chained with `blocks` edges. `224-S` carries `dag-root`
+* `226-S` carries a manual external gate: GSD delivery-order step 2 (stash `3358D040`)
+* `DE4988CC` was harvested into `223-F`
 * Follow-up stash entries: `A7E54EC8` (hack retirement), `3358D040` (GSD prerequisites),
   `D6594A47` (reconcile keys dropped by the rebuild writer)
 
-## Next Steps After Operator Confirmation
+## For Ship
 
-1. Append `operator_authorization: approved` to the attempt 3 section of the plan
-2. Harvest four covering features, one per release unit: R1 (25 tasks), R2 (10), R3 (20)
-   and R4 (18)
-3. On every task set the `harness-surface` label at creation, then `size` with
-   `size_source: agent` and ruleset `ah-stage-sizing-v1`, then `complexity`
-4. Put the P2-1 to P2-7 notes from the plan into the named task descriptions, and add the
-   D07 to D05 dependency
-5. Create four queued shipments in order, each with a `blocks` edge on the one before.
-   Record on the R3 shipment that GSD delivery step 2 is a manual prerequisite, with no
-   `blocks` edge for it
-6. Run `gsd harness resolve` read-only per shipment, then archive `DE4988CC`
+* `gsd gate pipeline-topology --mode agent --shipment 224-S --phase pre_claim --json` passed
+* `gsd harness resolve` returns `UNRESOLVED` / `MANIFEST_TEMPLATE_MISMATCH` for the installed
+  `harness-architect` skill on all four shipments. Clear it before relying on the resolver
+* Harvested files have no final newline (stash `19B58541`)
+* `backlogit add --section` keeps only `description`; other sections are dropped silently
 
 ## Session Conditions
 

@@ -413,15 +413,20 @@ task-only rule was not stated for the allowlist operation and converter (Learnin
 Revision: gate on both lock functions, new units A24, A25 and C20, task-only rule stated
 for every schema 2 writer and the listed P2 items folded in.
 
-### Attempt 3
+## Plan Review
+
+Attempt 3. This section is the authoritative review record.
 
 dispatch_mode: multi-agent-dispatch
 
 decision: ADVISORY
 
+operator_authorization: approved
+
 Same seven personas. No persona reported a P0 or P1. Plan hardening was required and is
-present. `operator_authorization` is not recorded: the operator has not yet confirmed
-proceeding with these findings, so harvest has not run.
+present. The operator confirmed on 2026-12-24T22:26Z with the words "Plan approved.",
+covering all four release units, the findings below, the requirement-gap resolutions, the
+two additions beyond the requirements and the post-hack design.
 
 The unit tables above are the reviewed revision and were not edited after this attempt.
 Carry these P2 findings into the named tasks at harvest:
