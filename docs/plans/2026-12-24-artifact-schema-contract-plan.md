@@ -72,6 +72,13 @@ Out of scope: GSD delivery-order steps 2 and 4, section 6.3 (V7 to V9) and secti
 * No new shared or exclusive workspace lock is introduced. Migration relies on a journal
   written first, per-record mutation locks with a pre-image hash check, a convergent
   re-run and the V6 stop-all-servers procedure
+* Lock order follows `docs/design-docs/artifact-mutation-lock-order.md`: lifecycle global
+  (where the writer takes it), then C (item log), then B (artifact mutation). A planned
+  writer that appends an item-log event takes C before B and appends under the held C; it
+  never requests C while holding B. `lockArtifactMutations` takes lifecycle global itself,
+  so a writer that uses it takes global before C. A writer that appends no event takes no
+  C. The generic update path's existing B-then-C audit append is not re-specified here and
+  is tracked in stash `69728A36`
 
 ### Contract commands
 
@@ -200,11 +207,11 @@ released without R4.
 | C05 | Pure converter legacy to schema 2 and back, task records only, refusing conflicts and invalid values | `internal/models/schema_convert.go` | Round trip preserves unrelated keys; subtask sizing unchanged | S / medium / HA |
 | C06 | Rewrite paths that start from a database row reload canonical Markdown first | `internal/core/shipment_lifecycle.go`, `internal/core/shipment.go` | Claim and parent rollup keep fields absent from the row | M / medium / HA |
 | C07 | Columns for the seven fields and `allowed_files_error`, in `selectCols`, scan and upsert, filled from legacy values; invalid or conflicting legacy stays NULL and sets the error (R2) | `internal/db/schema.go`, `internal/db/queries.go`, `internal/db/upsert_projection.go` | Database with existing extension columns upgrades; round trip | M / medium / HA |
-| C08 | Size and complexity writers store by record schema and reject non-task types on schema 2 before header-def (W1, F2) | `internal/core/artifact_size.go`, `internal/core/artifact_complexity.go` | Schema 1 keeps `custom_fields`; schema 2 writes top level; subtask rejected | M / medium / HA |
+| C08 | Size and complexity writers store by record schema, reject non-task types on schema 2 before header-def, and take C before B, appending under the held C (W1, F2; corrects today's B-then-C order) | `internal/core/artifact_size.go`, `internal/core/artifact_complexity.go` | Schema 1 keeps `custom_fields`; schema 2 writes top level; subtask rejected; no C request while B is held | M / medium / HA |
 | C09 | Reserve the seven names in schema 2; tolerate built-in header-def declarations (F6, F7, RD1) | `internal/core/artifacts.go`, `internal/config/headerdef.go`, `internal/parser` | Custom field and section name rejected; default header-def loads | S / medium / HA |
-| C10 | Typed `allowed_files` operation: `task` check first, artifact lock then item-log append (the size writer's order), validate, A5 rules with required bounded `reason`, audit event (actor, reason, old, new) before write, refused on schema 1 naming the migration command (M1) | `internal/core/artifact_allowed_files.go` | Status table; non-task refused; event-append failure or schema 1 writes nothing | M / medium / HA |
-| C11 | `--allowed-file`, `--clear-allowed-files`, `--reason` on `add` and `update`; validate before create; the initial list is audited; allowlist flags cannot be combined with other update fields | `internal/cli/add.go`, `internal/cli/update.go` | Refused `add` leaves no item; refusal applies nothing | S / low / HA |
-| C12 | MCP `allowed_files`, `clear_allowed_files`, `reason` on create and update item with the C11 rules, registry params, `allowed_files_requires_migration` code marked `operator_only` | `internal/mcp/tools.go`, `internal/mcp/errors.go`, `.gsd/backlog-registry.yaml` | CLI and MCP behavioral parity | S / medium / HA |
+| C10 | Typed `allowed_files` operation: lifecycle global, then C, then B; under them `task` check first, validate, A5 rules with required bounded `reason`, then the audit event (actor, reason, old, new) appended under the held C before the write; refused on schema 1 naming the migration command (M1). One exported create-with-allowlist path (P2-4) takes C for the new ID before any artifact lock, appends before writing the item and writes no item if the append fails | `internal/core/artifact_allowed_files.go`, `internal/core/artifacts.go` | Non-task and schema 1 refused; append failure writes nothing and creates no item; no C request while B is held | M / medium / HA |
+| C11 | `--allowed-file`, `--clear-allowed-files`, `--reason` on `add` and `update` through the C10 core operations, which own the lock order (this surface takes no locks); validate before create; the initial list is audited; allowlist flags cannot be combined with other update fields | `internal/cli/add.go`, `internal/cli/update.go` | Refused `add` leaves no item; refusal applies nothing | S / low / HA |
+| C12 | MCP `allowed_files`, `clear_allowed_files`, `reason` on create and update item with the C11 rules through the C10 core operations (no locks in this surface), registry params, `allowed_files_requires_migration` code marked `operator_only` | `internal/mcp/tools.go`, `internal/mcp/errors.go`, `.gsd/backlog-registry.yaml` | CLI and MCP behavioral parity | S / medium / HA |
 | C13 | List output and filters use effective values (R3) | `internal/cli/list.go`, `internal/mcp/tools.go` | Same results for legacy and schema 2 | S / low / HA |
 | C14 | Rollups, route eligibility and `metadata wit task` (R3) | `internal/core/size_composition.go`, `internal/db/route_eligibility.go`, `internal/core/metadata_catalog.go` | Mixed-layout totals match | S / medium / HA |
 | C15 | Output-only sizing mirror under `custom_fields` for one minor release, in the shared projection (R1) | `internal/models/output.go`, `internal/cli/get.go`, `internal/mcp/tools.go` | Mirror in JSON, never on disk | S / medium / HA |
@@ -226,15 +233,15 @@ C04 and C07; C16 and C17 after C08 and C10; C18 after C08, C10 and C07; C19 afte
 | D01 | Barrier writer: record and `N-schemaM`, preserving level, keys and comments, atomically | `internal/config/barrier.go` | Levels 2 and 3; reversible | S / medium / HA |
 | D02 | Raise the supported schema to 2; refuse writing a record newer than the workspace (S6) | `internal/models/artifact_schema.go`, `internal/core/artifacts.go` | `show` reports `["1","2"]`; newer-than-workspace write refused | S / medium / HA |
 | D03 | `init` creates schema 2 with the barrier only for a new backlog root (M6, RD10) | `internal/cli/root.go`, `internal/config/defaults.go` | New root verifies clean; legacy root unchanged | M / medium / HA |
-| D04 | Unarchive converts a legacy record in a schema 2 workspace; refuses conflicts (RD6) | `internal/core/archive.go` | Result is schema 2 with no legacy keys | S / medium / HA |
+| D04 | Unarchive converts a legacy record in a schema 2 workspace; refuses conflicts (RD6); any item-log event is appended under C taken before B | `internal/core/archive.go` | Result is schema 2 with no legacy keys | S / medium / HA |
 | D05 | Journal state machine: direction, item IDs, pre and post hashes; written first and removed last; tampered journal fails closed | `internal/core/migrate_artifact_schema_journal.go` | Each state reloads; paths re-resolved from IDs with containment | M / medium / HA |
 | D06 | The A21, A25 and A26 gate refuses writes with a pending journal, before shipment recovery; journal-owner token; `migration_pending` code marked `operator_only` | `internal/core/shipment.go`, `internal/core/workspace.go`, `internal/mcp/errors.go` | Table across every gated writer, including a server opened earlier; owner token passes | M / medium / HA |
 | D07 | Preflight and dry run: active items, pending operation journals, conflicts, invalid legacy `allowed_files`, unparseable files, symlinks, dirty backlog root in Git (skipped when resuming or rolling back from a valid journal) (M2, M4) | `internal/core/migrate_artifact_schema.go` | Dry run changes nothing and lists every move (acceptance 3) | M / medium / HA |
-| D08 | Apply: journal, barrier, per-record lock and hash check; stamp 2 on non-archived records of every type; convergent on a schema 2 workspace with legacy stragglers (M3, M5) | `internal/core/migrate_artifact_schema.go` | Archived bytes unchanged (acceptance 6); re-run converts merged legacy items | M / medium / HA |
-| D09 | `migrate --artifact-schema 2 [--dry-run]`, `--confirm` for live runs, JSON summary and `slog` events; CLI only, no registry row | `internal/cli/migrate.go` | Unconfirmed live run refused; MCP refusals say `operator_only` | S / low / HA |
-| D10 | Rollback with dry run and `--confirm`: write the rollback journal first and retain it, convert every stamp 2 record including archived, re-scan the full inventory, remove the barrier only after the final reverse move and remove the journal last; refuse any `allowed_files`, valid or not, at preflight and again under each record lock (M7) | `internal/core/migrate_artifact_schema.go`, `internal/cli/migrate.go` | Never-migrated archives untouched; round trip restores layout; order follows INV6 | M / medium / HA |
-| D11 | Legacy stamping core: one-line atomic insertion without the rebuild writer, gated, contained, symlinks refused; active refusal; reports unparseable and unstamped schema 2 items (M8) | `internal/core/migrate_stamp_legacy.go` | One added line, CRLF and missing final newline kept, second run no-op | M / medium / HA |
-| D12 | `migrate --stamp-legacy [--dry-run]` with `--confirm` | `internal/cli/migrate.go` | Dry run lists files and changes nothing (acceptance 12) | XS / low / HA |
+| D08 | Apply: journal, barrier, per-record lock and hash check; stamp 2 on non-archived records of every type; convergent on a schema 2 workspace with legacy stragglers (M3, M5); any item-log event is appended under that record's C, taken before its B | `internal/core/migrate_artifact_schema.go` | Archived bytes unchanged (acceptance 6); re-run converts merged legacy items | M / medium / HA |
+| D09 | `migrate --artifact-schema 2 [--dry-run]`, `--confirm` for live runs, JSON summary and `slog` events; CLI only, no registry row | `internal/cli/migrate.go` | A live run without `--confirm` is refused and writes nothing; MCP refusals say `operator_only` | S / low / HA |
+| D10 | Rollback with dry run and `--confirm`: write the rollback journal first and retain it, convert every stamp 2 record including archived, re-scan the full inventory, remove the barrier only after the final reverse move and remove the journal last; refuse any `allowed_files`, valid or not, at preflight and again under each record lock (M7); any item-log event is appended under that record's C, taken before its B | `internal/core/migrate_artifact_schema.go`, `internal/cli/migrate.go` | Never-migrated archives untouched; round trip restores layout; order follows INV6; unconfirmed live run refused with nothing written | M / medium / HA |
+| D11 | Legacy stamping core: one-line atomic insertion without the rebuild writer, gated, contained, symlinks refused; active refusal; reports unparseable and unstamped schema 2 items (M8); holds only the artifact lock and appends no item-log event | `internal/core/migrate_stamp_legacy.go` | One added line, CRLF and missing final newline kept, second run no-op | M / medium / HA |
+| D12 | `migrate --stamp-legacy [--dry-run]` with `--confirm` for live runs, keeping the core active-workspace refusal | `internal/cli/migrate.go` | Dry run lists files and changes nothing (acceptance 12); a live run without `--confirm` is refused and writes nothing; refused while any item or shipment is active | XS / low / HA |
 | D13 | Verify location checks: dual values, legacy keys, non-archived stamp other than 2, non-task sizing as warning | `internal/schemacontract/verify.go` | Each code reproduced; archived legacy passes | S / medium / HA |
 | D14 | Verify values and audit: invalid fields; audited field now missing; warnings for `allowed_files` differing from the last audited value and `audit_unavailable` when logs are absent (RD12) | `internal/schemacontract/verify.go` | Stripped field detected (acceptance 7); cleared field not flagged | M / medium / HA |
 | D15 | Inject failure at every boundary of apply and rollback, with merge-mixed fixtures; all seven keys survive apply and resume | `tests/integration/migrate_artifact_schema_interrupt_test.go` | Every state resumes or rolls back; the barrier is present whenever any item may hold schema 2 fields | M / medium / none |
@@ -356,6 +363,7 @@ fixes and line-ending renormalization.
 | INV5 | Migration does not rewrite archived records; legacy stamping adds exactly one line | D08, D11 |
 | INV6 | The journal is written before the barrier and removed after it; the barrier precedes the first field move and outlives the last | D05, D08, D10, D15 |
 | INV7 | Every earlier artifact stays readable and indexed | A01 |
+| INV8 | No planned writer requests the item-log lock (C) while holding the artifact lock (B) | C08, C10 |
 
 ### Added Requirements
 
@@ -402,6 +410,12 @@ These edits were not re-reviewed by the plan-review personas.
 * A26 added, split from A25, so the P2-1 files have an owning task within the size limit
 * R4 dependency summary: D07 also depends on D05
 * The GSD step 2 prerequisite for R3 is now an enforced hold on `226-S`
+* Lock order: C10 specified the artifact lock before the item-log lock, against the lock
+  order contract. C10, C08, C11, C12, D04, D08, D10 and D11 now state the canonical order
+  (INV8); the pre-existing generic update path is stashed as `69728A36`
+* `--confirm` refusal is now an acceptance check on D09, D10 and D12; D12 also keeps the
+  active-workspace refusal
+* The two release-train review comments are declined and captured as stash `BEE236AD`
 
 ## Plan Review
 

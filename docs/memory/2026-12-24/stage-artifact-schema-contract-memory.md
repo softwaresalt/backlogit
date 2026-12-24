@@ -25,7 +25,9 @@ title: 'Stage memory: DE4988CC artifact schema contract, staged as 224-S to 227-
   D17 checksum requirement
 * `DE4988CC` was harvested into `223-F`
 * Follow-up stash entries: `A7E54EC8` (hack retirement), `3358D040` (GSD prerequisites),
-  `D6594A47` (reconcile keys dropped by the rebuild writer)
+  `D6594A47` (reconcile keys dropped by the rebuild writer), `BEE236AD` (release-train
+  enforcement, declined on PR #679), `69728A36` (pre-existing B-then-C lock order on the
+  generic update path)
 
 ## For Ship
 
