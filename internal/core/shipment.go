@@ -2071,6 +2071,9 @@ func persistArtifactWithLinkPolicyAndGuard(ctx context.Context, ws *Workspace, a
 	if err != nil {
 		return fmt.Errorf("snapshot target artifact file: %w", err)
 	}
+	if err := validatePersistArtifactSchema(artifact, currentSnapshot, targetSnapshot); err != nil {
+		return fmt.Errorf("persist artifact %s: %w", artifact.ID, err)
+	}
 	if artifact.ArtifactType == "shipment" && currentSnapshot.Exists {
 		current, _, parseErr := parseFile(currentPath)
 		if parseErr != nil {
@@ -2171,6 +2174,40 @@ func persistArtifactWithLinkPolicyAndGuard(ctx context.Context, ws *Workspace, a
 		}
 		if err := appendItemEventErr(ctx, ws, artifact.ID, "artifact_mutation", delta); err != nil {
 			return fmt.Errorf("append artifact write commit %s: %w", artifact.ID, err)
+		}
+	}
+	return nil
+}
+
+func validatePersistArtifactSchema(
+	artifact *models.Artifact,
+	currentSnapshot fileSnapshot,
+	targetSnapshot fileSnapshot,
+) error {
+	replacement := artifact.ToFrontmatterMap()
+	if artifact.ArtifactSchemaError != "" {
+		return fmt.Errorf(
+			"validate replacement artifact schema %q: %w: %s",
+			artifact.ID,
+			blerrors.ErrArtifactSchemaInvalid,
+			artifact.ArtifactSchemaError,
+		)
+	}
+	seen := make(map[string]struct{}, 2)
+	for _, snapshot := range []fileSnapshot{currentSnapshot, targetSnapshot} {
+		if !snapshot.Exists {
+			continue
+		}
+		if _, ok := seen[snapshot.Path]; ok {
+			continue
+		}
+		seen[snapshot.Path] = struct{}{}
+		existing, _, err := models.ParseFrontmatter(string(snapshot.Content))
+		if err != nil {
+			return fmt.Errorf("parse existing artifact %q for schema validation: %w", snapshot.Path, err)
+		}
+		if err := models.ValidateArtifactSchemaRewrite(existing, replacement); err != nil {
+			return fmt.Errorf("validate artifact schema rewrite for %q: %w", snapshot.Path, err)
 		}
 	}
 	return nil
