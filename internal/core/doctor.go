@@ -1660,6 +1660,9 @@ func rewriteArchivedFromField(raw []byte, newValue string) ([]byte, error) {
 	if md.Frontmatter == nil {
 		md.Frontmatter = map[string]any{}
 	}
+	if err := stampArtifactSchema(md.Frontmatter); err != nil {
+		return nil, fmt.Errorf("validate archive record schema: %w", err)
+	}
 	md.Frontmatter["archived_from"] = newValue
 	out, err := md.Encode()
 	if err != nil {
@@ -1682,8 +1685,12 @@ func removeArchivedFromField(raw []byte) ([]byte, error) {
 	if !md.HasFrontmatter {
 		return nil, fmt.Errorf("no frontmatter fence")
 	}
-	if md.Frontmatter != nil {
-		delete(md.Frontmatter, "archived_from")
+	if md.Frontmatter == nil {
+		md.Frontmatter = map[string]any{}
+	}
+	delete(md.Frontmatter, "archived_from")
+	if err := stampArtifactSchema(md.Frontmatter); err != nil {
+		return nil, fmt.Errorf("validate archive record schema: %w", err)
 	}
 	out, err := md.Encode()
 	if err != nil {

@@ -147,6 +147,9 @@ func SetArtifactSizeWithProvenance(ctx context.Context, ws *Workspace, id string
 	if !mdDoc.HasFrontmatter {
 		return nil, fmt.Errorf("artifact %s has no frontmatter", id)
 	}
+	if err := stampArtifactSchema(mdDoc.Frontmatter); err != nil {
+		return nil, fmt.Errorf("validate artifact schema for %s: %w", id, err)
+	}
 
 	artifactType, _ := mdDoc.Frontmatter["artifact_type"].(string)
 	priorSize := decodedCustomField(mdDoc, "size")
