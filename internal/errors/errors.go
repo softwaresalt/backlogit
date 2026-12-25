@@ -14,9 +14,10 @@ var (
 	ErrNotImplemented = errors.New("backlogit: not implemented")
 
 	// Artifact schema sentinel errors.
-	ErrArtifactSchemaUnsupported = errors.New("backlogit: artifact schema is not supported")
-	ErrArtifactSchemaInvalid     = errors.New("backlogit: artifact schema is invalid")
-	ErrArtifactSchemaLowering    = errors.New("backlogit: artifact schema lowering is refused")
+	ErrArtifactSchemaUnsupported  = errors.New("backlogit: artifact schema is not supported")
+	ErrArtifactSchemaInvalid      = errors.New("backlogit: artifact schema is invalid")
+	ErrArtifactSchemaLowering     = errors.New("backlogit: artifact schema lowering is refused")
+	ErrWorkspaceSchemaUnsupported = errors.New("backlogit: workspace artifact schema requirement is invalid or unsupported")
 
 	// Shipment sentinel errors (F015 / T002 / ST011).
 	ErrShipmentNotFound              = errors.New("backlogit: shipment not found")
