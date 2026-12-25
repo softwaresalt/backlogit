@@ -1223,6 +1223,7 @@ func TestPersistReturnedBlockedArtifacts_RollsBackOnItemFailure(t *testing.T) {
 	task, err := CreateArtifact(ctx, ws, "Rollback task", "task", WithParent(feat.ID))
 	require.NoError(t, err)
 	require.NoError(t, AddItemToShipment(ctx, ws, shipment.ID, task.ID))
+	originalBytes := a13WriteUnstampedArtifacts(t, ws, shipment.ID, task.ID)
 
 	currentShipment, err := GetShipment(ctx, ws, shipment.ID)
 	require.NoError(t, err)
@@ -1250,6 +1251,7 @@ func TestPersistReturnedBlockedArtifacts_RollsBackOnItemFailure(t *testing.T) {
 	restoredItem, loadItemErr := loadArtifact(ctx, ws, task.ID)
 	require.NoError(t, loadItemErr)
 	assert.Equal(t, models.StatusQueued, restoredItem.Status)
+	a13RequireArtifactBytes(t, ws, originalBytes)
 }
 
 // T002 / ST013: Restore the Markdown file when DB upsert fails after file write.

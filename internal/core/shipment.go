@@ -2282,6 +2282,21 @@ func persistReturnedBlockedArtifacts(
 	originalShipment, updatedShipment, originalItem, updatedItem *models.Artifact,
 	preimages ...map[string]artifactPreimageFile,
 ) (bool, error) {
+	var preimageFiles map[string]artifactPreimageFile
+	if len(preimages) > 0 {
+		preimageFiles = preimages[0]
+	} else {
+		var err error
+		preimageFiles, err = snapshotArtifactPreimageFiles(
+			ctx,
+			ws,
+			[]*models.Artifact{originalShipment, originalItem},
+		)
+		if err != nil {
+			return false, fmt.Errorf("snapshot return-blocked compensation preimages: %w", err)
+		}
+	}
+
 	if err := persistArtifact(ctx, ws, updatedShipment, false); err != nil {
 		return false, fmt.Errorf("update shipment %s: %w", updatedShipment.ID, err)
 	}
@@ -2291,7 +2306,7 @@ func persistReturnedBlockedArtifacts(
 			ws,
 			originalShipment,
 			originalItem,
-			preimages...,
+			preimageFiles,
 		); rollbackErr != nil {
 			return false, &blerrors.MutationPartialError{
 				Completed:         []string{"shipment-membership"},
