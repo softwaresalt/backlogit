@@ -42,3 +42,18 @@ required by the governed protocol.
     `go test -count=1 -run '^TestU223A01_' ./tests/integration`
   * Compile, vet, format, and lint checks passed
 * All other 27 explicit task members remain non-terminal.
+
+### Wave 2
+
+* `223.002-T` completed
+  * Harnesses and manifest commit: `2bad363b`
+  * Implementation commit: `26e633f45885360dd087e9bb22fab36cd42b0e23`
+  * Review outcome: `READY`, P0/P1/P2/P3 = `0/0/0/0`
+* `223.019-T` completed
+  * Harnesses and manifest commit: `2bad363b`
+  * Implementation commit: `1604a41b103ae5f851fee91fba544ac26859e53f`
+  * Review outcome: `READY`, P0/P1/P2/P3 = `0/0/0/0`
+* Scoped tests, compile, vet, format, and pinned lint passed for both tasks.
+* The dirty-tree full-suite attempt failed on unrelated protected WIP in
+  `.github` and `.gsd`; the A01 clean export attempt exceeded the 30-minute
+  command window before completion. Clean-checkout CI remains authoritative.
