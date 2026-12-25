@@ -932,6 +932,12 @@ func recoveryArtifactMatchesAny(
 		left.HierarchyPath = ""
 		right.Level = 0
 		right.HierarchyPath = ""
+		if left.ArtifactSchema == 0 {
+			left.ArtifactSchema = models.SupportedArtifactSchema
+		}
+		if right.ArtifactSchema == 0 {
+			right.ArtifactSchema = models.SupportedArtifactSchema
+		}
 		if candidate.ignoreUpdatedAt {
 			left.UpdatedAt = time.Time{}
 			right.UpdatedAt = time.Time{}
