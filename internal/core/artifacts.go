@@ -1111,6 +1111,9 @@ func writeArtifactFileGoverned(
 	if artifact == nil {
 		return fmt.Errorf("refusing to write a nil artifact: %w", blerrors.ErrValidation)
 	}
+	if err := validateGovernedArtifactSchemaRewrite(artifact, filePath, currentPath); err != nil {
+		return fmt.Errorf("validate governed artifact schema rewrite %s: %w", artifact.ID, err)
+	}
 
 	// Enforce the archive-provenance invariant at the write boundary itself.
 	// This choke point funnels every production rewrite, so it is the single
@@ -1191,6 +1194,52 @@ func writeArtifactFileGoverned(
 	content := models.SerializeFrontmatter(fm, artifact.Description)
 	if err := atomicfile.WriteFileAtomicWithOptions(filePath, []byte(content), atomicfile.Options{DurableWrites: durable}); err != nil {
 		return fmt.Errorf("write artifact file: %w", err)
+	}
+	return nil
+}
+
+func validateGovernedArtifactSchemaRewrite(artifact *models.Artifact, filePath, currentPath string) error {
+	replacement := artifact.ToFrontmatterMap()
+	if artifact.ArtifactSchemaError != "" {
+		return fmt.Errorf(
+			"validate replacement artifact schema %q: %w: %s",
+			artifact.ID,
+			blerrors.ErrArtifactSchemaInvalid,
+			artifact.ArtifactSchemaError,
+		)
+	}
+	if err := models.ValidateArtifactSchemaRewrite(nil, replacement); err != nil {
+		return fmt.Errorf("validate replacement artifact schema %q: %w", artifact.ID, err)
+	}
+
+	paths := make([]string, 0, 2)
+	seen := make(map[string]struct{}, 2)
+	for _, candidate := range []string{filePath, currentPath} {
+		if candidate == "" {
+			continue
+		}
+		cleaned := filepath.Clean(candidate)
+		if _, ok := seen[cleaned]; ok {
+			continue
+		}
+		seen[cleaned] = struct{}{}
+		paths = append(paths, cleaned)
+	}
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
+			return fmt.Errorf("read existing artifact %q for schema validation: %w", path, err)
+		}
+		existing, _, err := models.ParseFrontmatter(string(raw))
+		if err != nil {
+			return fmt.Errorf("parse existing artifact %q for schema validation: %w", path, err)
+		}
+		if err := models.ValidateArtifactSchemaRewrite(existing, replacement); err != nil {
+			return fmt.Errorf("validate artifact schema rewrite for %q: %w", path, err)
+		}
 	}
 	return nil
 }
