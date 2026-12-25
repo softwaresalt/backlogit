@@ -13,6 +13,11 @@ var (
 	ErrNotFound       = errors.New("backlogit: not found")
 	ErrNotImplemented = errors.New("backlogit: not implemented")
 
+	// Artifact schema sentinel errors.
+	ErrArtifactSchemaUnsupported = errors.New("backlogit: artifact schema is not supported")
+	ErrArtifactSchemaInvalid     = errors.New("backlogit: artifact schema is invalid")
+	ErrArtifactSchemaLowering    = errors.New("backlogit: artifact schema lowering is refused")
+
 	// Shipment sentinel errors (F015 / T002 / ST011).
 	ErrShipmentNotFound              = errors.New("backlogit: shipment not found")
 	ErrItemAlreadyAssigned           = errors.New("backlogit: item already assigned to a shipment")
