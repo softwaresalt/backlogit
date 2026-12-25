@@ -57,9 +57,10 @@ type UnblockOptions struct {
 }
 
 type shipmentLifecyclePreimage struct {
-	Shipment *models.Artifact   `json:"shipment"`
-	Members  []*models.Artifact `json:"members"`
-	Related  []*models.Artifact `json:"related,omitempty"`
+	Shipment *models.Artifact                `json:"shipment"`
+	Members  []*models.Artifact              `json:"members"`
+	Related  []*models.Artifact              `json:"related,omitempty"`
+	Files    map[string]artifactPreimageFile `json:"files,omitempty"`
 }
 
 type shipmentLifecycleJournal struct {
@@ -503,6 +504,11 @@ func BlockShipment(ctx context.Context, ws *Workspace, shipmentID string, opts B
 		SnapshotRef:    opts.ResumeCheckpointRef,
 		Preimage:       preimage,
 	}
+	preimageFiles, err := snapshotArtifactPreimageFiles(ctx, ws, append([]*models.Artifact{preimage.Shipment}, preimage.Members...))
+	if err != nil {
+		return nil, fmt.Errorf("snapshot block shipment %s preimage files: %w", shipmentID, err)
+	}
+	journal.Preimage.Files = preimageFiles
 	journalName := shipmentLifecycleJournalName(correlationID)
 	_, err = writeShipmentLifecycleJournalForWorkspace(ws, journalName, journal)
 	if err != nil {
@@ -535,13 +541,13 @@ func BlockShipment(ctx context.Context, ws *Workspace, shipmentID string, opts B
 		})
 		var compensationErr error
 		if mutationApplied {
-			if restoreErr := persistArtifact(compensateCtx, ws, cloneArtifact(preimage.Shipment), true); restoreErr != nil {
-				compensationErr = errors.Join(compensationErr, fmt.Errorf("restore shipment %s: %w", shipmentID, restoreErr))
-			}
-			for _, member := range preimage.Members {
-				if restoreErr := persistArtifact(compensateCtx, ws, cloneArtifact(member), true); restoreErr != nil {
-					compensationErr = errors.Join(compensationErr, fmt.Errorf("restore member %s: %w", member.ID, restoreErr))
-				}
+			if restoreErr := restoreArtifactPreimageFiles(
+				compensateCtx,
+				ws,
+				preimageFiles,
+				append([]*models.Artifact{preimage.Shipment}, preimage.Members...),
+			); restoreErr != nil {
+				compensationErr = errors.Join(compensationErr, restoreErr)
 			}
 		}
 		if compensationErr != nil {
@@ -783,6 +789,11 @@ func UnblockShipment(ctx context.Context, ws *Workspace, shipmentID string, opts
 		SnapshotRef:    resumeCheckpointRef,
 		Preimage:       preimage,
 	}
+	preimageFiles, err := snapshotArtifactPreimageFiles(ctx, ws, append([]*models.Artifact{preimage.Shipment}, preimage.Members...))
+	if err != nil {
+		return nil, fmt.Errorf("snapshot unblock shipment %s preimage files: %w", shipmentID, err)
+	}
+	journal.Preimage.Files = preimageFiles
 	journalName := shipmentLifecycleJournalName(correlationID)
 	_, err = writeShipmentLifecycleJournalForWorkspace(ws, journalName, journal)
 	if err != nil {
@@ -812,13 +823,11 @@ func UnblockShipment(ctx context.Context, ws *Workspace, shipmentID string, opts
 		})
 		var compensationErr error
 		if mutationApplied {
-			for _, member := range preimage.Members {
-				if restoreErr := persistArtifact(compensateCtx, ws, cloneArtifact(member), true); restoreErr != nil {
-					compensationErr = errors.Join(compensationErr, fmt.Errorf("restore member %s: %w", member.ID, restoreErr))
-				}
-			}
-			if restoreErr := persistArtifact(compensateCtx, ws, cloneArtifact(preimage.Shipment), true); restoreErr != nil {
-				compensationErr = errors.Join(compensationErr, fmt.Errorf("restore shipment %s: %w", shipmentID, restoreErr))
+			ordered := make([]*models.Artifact, 0, len(preimage.Members)+1)
+			ordered = append(ordered, preimage.Members...)
+			ordered = append(ordered, preimage.Shipment)
+			if restoreErr := restoreArtifactPreimageFiles(compensateCtx, ws, preimageFiles, ordered); restoreErr != nil {
+				compensationErr = errors.Join(compensationErr, restoreErr)
 			}
 		}
 		if compensationErr != nil {
@@ -918,17 +927,24 @@ type fileSnapshot struct {
 	Content []byte
 }
 
+type artifactPreimageFile struct {
+	Path    string `json:"path"`
+	Exists  bool   `json:"exists"`
+	Content []byte `json:"content"`
+}
+
 type returnBlockedJournal struct {
-	SchemaVersion  string           `json:"schema_version,omitempty"`
-	CorrelationID  string           `json:"correlation_id,omitempty"`
-	Phase          string           `json:"phase,omitempty"`
-	ShipmentID     string           `json:"shipment_id,omitempty"`
-	ItemID         string           `json:"item_id,omitempty"`
-	Shipment       *models.Artifact `json:"shipment"`
-	Item           *models.Artifact `json:"item"`
-	TargetShipment *models.Artifact `json:"target_shipment,omitempty"`
-	TargetItem     *models.Artifact `json:"target_item,omitempty"`
-	Reason         string           `json:"reason,omitempty"`
+	SchemaVersion  string                          `json:"schema_version,omitempty"`
+	CorrelationID  string                          `json:"correlation_id,omitempty"`
+	Phase          string                          `json:"phase,omitempty"`
+	ShipmentID     string                          `json:"shipment_id,omitempty"`
+	ItemID         string                          `json:"item_id,omitempty"`
+	Shipment       *models.Artifact                `json:"shipment"`
+	Item           *models.Artifact                `json:"item"`
+	TargetShipment *models.Artifact                `json:"target_shipment,omitempty"`
+	TargetItem     *models.Artifact                `json:"target_item,omitempty"`
+	PreimageFiles  map[string]artifactPreimageFile `json:"preimage_files,omitempty"`
+	Reason         string                          `json:"reason,omitempty"`
 }
 
 const returnBlockedJournalSchemaVersion = "return-blocked/v2"
@@ -1718,11 +1734,23 @@ func ReturnBlockedItem(ctx context.Context, ws *Workspace, shipmentID, itemID, r
 	if err != nil {
 		return fmt.Errorf("prepare return of item %s from shipment %s: %w", itemID, shipmentID, err)
 	}
+	journal.PreimageFiles, err = snapshotArtifactPreimageFiles(ctx, ws, []*models.Artifact{originalShipment, originalItem})
+	if err != nil {
+		return fmt.Errorf("snapshot return of item %s from shipment %s: %w", itemID, shipmentID, err)
+	}
 	if err := writeReturnBlockedJournalRecord(ws, journal); err != nil {
 		return fmt.Errorf("journal return of item %s from shipment %s: %w", itemID, shipmentID, err)
 	}
 
-	rolledBack, err := persistReturnedBlockedArtifacts(ctx, ws, originalShipment, shipment, originalItem, item)
+	rolledBack, err := persistReturnedBlockedArtifacts(
+		ctx,
+		ws,
+		originalShipment,
+		shipment,
+		originalItem,
+		item,
+		journal.PreimageFiles,
+	)
 	if err != nil {
 		if rolledBack {
 			removeReturnBlockedJournal(ctx, ws, originalShipment.ID, originalItem.ID)
@@ -1730,7 +1758,13 @@ func ReturnBlockedItem(ctx context.Context, ws *Workspace, shipmentID, itemID, r
 		return err
 	}
 	if err := appendReturnBlockedEvidence(ctx, ws, journal); err != nil {
-		rollbackErr := rollbackReturnedBlockedArtifacts(ctx, ws, originalShipment, originalItem)
+		rollbackErr := rollbackReturnedBlockedArtifacts(
+			ctx,
+			ws,
+			originalShipment,
+			originalItem,
+			journal.PreimageFiles,
+		)
 		eventCleanupErr := removeShipmentOperationEvents(
 			context.WithoutCancel(ctx),
 			ws,
@@ -2242,12 +2276,23 @@ func resolveArtifactPersistPaths(ctx context.Context, ws *Workspace, artifact *m
 	return currentPath, targetPath, nil
 }
 
-func persistReturnedBlockedArtifacts(ctx context.Context, ws *Workspace, originalShipment, updatedShipment, originalItem, updatedItem *models.Artifact) (bool, error) {
+func persistReturnedBlockedArtifacts(
+	ctx context.Context,
+	ws *Workspace,
+	originalShipment, updatedShipment, originalItem, updatedItem *models.Artifact,
+	preimages ...map[string]artifactPreimageFile,
+) (bool, error) {
 	if err := persistArtifact(ctx, ws, updatedShipment, false); err != nil {
 		return false, fmt.Errorf("update shipment %s: %w", updatedShipment.ID, err)
 	}
 	if err := persistArtifact(ctx, ws, updatedItem, true); err != nil {
-		if rollbackErr := rollbackReturnedBlockedArtifacts(ctx, ws, originalShipment, originalItem); rollbackErr != nil {
+		if rollbackErr := rollbackReturnedBlockedArtifacts(
+			ctx,
+			ws,
+			originalShipment,
+			originalItem,
+			preimages...,
+		); rollbackErr != nil {
 			return false, &blerrors.MutationPartialError{
 				Completed:         []string{"shipment-membership"},
 				FailedStep:        "return-blocked-item",
@@ -2261,18 +2306,234 @@ func persistReturnedBlockedArtifacts(ctx context.Context, ws *Workspace, origina
 	return false, nil
 }
 
-func rollbackReturnedBlockedArtifacts(ctx context.Context, ws *Workspace, originalShipment, originalItem *models.Artifact) error {
+func rollbackReturnedBlockedArtifacts(
+	ctx context.Context,
+	ws *Workspace,
+	originalShipment, originalItem *models.Artifact,
+	preimages ...map[string]artifactPreimageFile,
+) error {
 	ctx, cancel := boundedShipmentRecoveryContext(ctx)
 	defer cancel()
 
-	var rollbackErrs []error
-	if err := persistArtifact(ctx, ws, originalItem, true); err != nil {
-		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore item %s: %w", originalItem.ID, err))
+	var preimageFiles map[string]artifactPreimageFile
+	if len(preimages) > 0 {
+		preimageFiles = preimages[0]
+	} else {
+		var err error
+		preimageFiles, err = snapshotArtifactPreimageFiles(
+			ctx,
+			ws,
+			[]*models.Artifact{originalItem, originalShipment},
+		)
+		if err != nil {
+			return fmt.Errorf("snapshot return-blocked compensation preimages: %w", err)
+		}
 	}
-	if err := persistArtifact(ctx, ws, originalShipment, false); err != nil {
-		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore shipment %s: %w", originalShipment.ID, err))
+	return restoreArtifactPreimageFiles(ctx, ws, preimageFiles, []*models.Artifact{originalItem, originalShipment})
+}
+
+func snapshotArtifactPreimageFiles(
+	ctx context.Context,
+	ws *Workspace,
+	artifacts []*models.Artifact,
+) (map[string]artifactPreimageFile, error) {
+	images := make(map[string]artifactPreimageFile, len(artifacts))
+	for _, artifact := range artifacts {
+		if artifact == nil || artifact.ID == "" {
+			return nil, fmt.Errorf("snapshot incomplete artifact preimage: %w", blerrors.ErrValidation)
+		}
+		path, err := FindArtifactPath(ctx, ws, artifact.ID)
+		if err != nil {
+			return nil, fmt.Errorf("locate artifact %s preimage: %w", artifact.ID, err)
+		}
+		relative, err := filepath.Rel(ws.RootPath, path)
+		if err != nil {
+			return nil, fmt.Errorf("relativize artifact %s preimage: %w", artifact.ID, err)
+		}
+		snapshot, err := snapshotFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("snapshot artifact %s preimage: %w", artifact.ID, err)
+		}
+		images[artifact.ID] = artifactPreimageFile{
+			Path:    relative,
+			Exists:  snapshot.Exists,
+			Content: snapshot.Content,
+		}
+	}
+	return images, nil
+}
+
+func restoreArtifactPreimageFiles(
+	ctx context.Context,
+	ws *Workspace,
+	images map[string]artifactPreimageFile,
+	artifacts []*models.Artifact,
+) error {
+	if len(images) == 0 {
+		var errs []error
+		for _, artifact := range artifacts {
+			if err := persistArtifact(ctx, ws, cloneArtifact(artifact), true); err != nil {
+				errs = append(errs, fmt.Errorf("restore artifact %s preimage: %w", artifact.ID, err))
+			}
+		}
+		return errors.Join(errs...)
+	}
+
+	var rollbackErrs []error
+	for _, artifact := range artifacts {
+		image, ok := images[artifact.ID]
+		if !ok {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("restore artifact %s: preimage file is missing: %w",
+				artifact.ID, blerrors.ErrValidation))
+			continue
+		}
+		if err := restoreArtifactPreimageFile(ctx, ws, artifact, image); err != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("restore artifact %s: %w", artifact.ID, err))
+		}
 	}
 	return errors.Join(rollbackErrs...)
+}
+
+func restoreArtifactPreimageFile(
+	ctx context.Context,
+	ws *Workspace,
+	artifact *models.Artifact,
+	image artifactPreimageFile,
+) error {
+	if !image.Exists {
+		return fmt.Errorf("preimage file is absent: %w", blerrors.ErrValidation)
+	}
+	targetPath, err := resolveArtifactPreimagePath(ws, image.Path)
+	if err != nil {
+		return err
+	}
+	existingPath, findErr := FindArtifactPath(ctx, ws, artifact.ID)
+	if findErr != nil && !errors.Is(findErr, blerrors.ErrNotFound) {
+		return fmt.Errorf("locate current artifact: %w", findErr)
+	}
+	frontmatter, body, err := models.ParseFrontmatter(string(image.Content))
+	if err != nil {
+		return fmt.Errorf("parse raw preimage: %w", err)
+	}
+	replacement, err := models.ArtifactFromFrontmatter(frontmatter, body)
+	if err != nil {
+		return fmt.Errorf("hydrate raw preimage: %w", err)
+	}
+	if replacement == nil || replacement.ID != artifact.ID {
+		return fmt.Errorf("raw preimage identity does not match %s: %w", artifact.ID, blerrors.ErrValidation)
+	}
+	existingSnapshot := fileSnapshot{}
+	if existingPath != "" {
+		var snapshotErr error
+		existingSnapshot, snapshotErr = snapshotFile(existingPath)
+		if snapshotErr != nil {
+			return fmt.Errorf("snapshot current artifact: %w", snapshotErr)
+		}
+	}
+	if err := validateRawArtifactPreimageSchema(frontmatter, existingSnapshot); err != nil {
+		return fmt.Errorf("validate raw preimage schema: %w", err)
+	}
+	if err := probeRawArtifactPreimageWrite(ws, artifact, targetPath); err != nil {
+		return fmt.Errorf("write raw preimage compensation probe: %w", err)
+	}
+	if err := restoreSnapshot(fileSnapshot{Path: targetPath, Exists: true, Content: image.Content}); err != nil {
+		return err
+	}
+	if existingPath != "" && filepath.Clean(existingPath) != filepath.Clean(targetPath) {
+		if err := os.Remove(existingPath); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove relocated artifact path: %w", err)
+		}
+	}
+	indexed := replacement
+	if err := mergeDBOnlyLinksIntoArtifact(ctx, ws, indexed); err != nil {
+		return fmt.Errorf("preserve database-only links: %w", err)
+	}
+	if err := bldb.UpsertItem(ctx, ws.DB, indexed); err != nil {
+		return fmt.Errorf("restore artifact index: %w", err)
+	}
+	return nil
+}
+
+func validateRawArtifactPreimageSchema(
+	replacement map[string]any,
+	existingSnapshot fileSnapshot,
+) error {
+	if !existingSnapshot.Exists {
+		return nil
+	}
+	existing, _, err := models.ParseFrontmatter(string(existingSnapshot.Content))
+	if err != nil {
+		return fmt.Errorf("parse existing artifact %q for raw preimage validation: %w",
+			existingSnapshot.Path, err)
+	}
+	if err := models.ValidateArtifactSchemaRewrite(existing, replacement); err != nil {
+		return fmt.Errorf("validate raw artifact schema rewrite for %q: %w",
+			existingSnapshot.Path, err)
+	}
+	return nil
+}
+
+func probeRawArtifactPreimageWrite(ws *Workspace, artifact *models.Artifact, targetPath string) (retErr error) {
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+		return fmt.Errorf("create raw preimage probe directory: %w", err)
+	}
+	probe, err := os.CreateTemp(filepath.Dir(targetPath), ".backlogit-preimage-*")
+	if err != nil {
+		return fmt.Errorf("create raw preimage compensation probe: %w", err)
+	}
+	probePath := probe.Name()
+	if err := probe.Close(); err != nil {
+		_ = os.Remove(probePath)
+		return fmt.Errorf("close raw preimage compensation probe: %w", err)
+	}
+	if err := os.Remove(probePath); err != nil {
+		return fmt.Errorf("prepare raw preimage compensation probe: %w", err)
+	}
+	defer func() {
+		if err := os.Remove(probePath); err != nil && !os.IsNotExist(err) {
+			retErr = errors.Join(retErr, fmt.Errorf("remove raw preimage compensation probe: %w", err))
+		}
+	}()
+	if err := persistArtifactWriteFn(artifact, probePath, WorkspaceDurableWrites(ws)); err != nil {
+		return fmt.Errorf("probe raw artifact preimage write: %w", err)
+	}
+	return nil
+}
+
+func resolveArtifactPreimagePath(ws *Workspace, relative string) (string, error) {
+	if relative == "" || filepath.IsAbs(relative) {
+		return "", fmt.Errorf("invalid artifact preimage path %q: %w", relative, blerrors.ErrValidation)
+	}
+	root, err := filepath.Abs(ws.RootPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve workspace root: %w", err)
+	}
+	target := filepath.Clean(filepath.Join(root, relative))
+	if !pathContained(root, target) {
+		return "", fmt.Errorf("artifact preimage path %q escapes workspace: %w", relative, blerrors.ErrValidation)
+	}
+	storage := filepath.Clean(WorkspaceStorageRoot(ws.RootPath))
+	storageAbs, err := filepath.Abs(storage)
+	if err != nil {
+		return "", fmt.Errorf("resolve workspace storage root: %w", err)
+	}
+	if !pathContained(storageAbs, target) {
+		return "", fmt.Errorf("artifact preimage path %q escapes workspace storage: %w",
+			relative, blerrors.ErrValidation)
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(target))
+	if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("resolve artifact preimage parent: %w", err)
+	}
+	realRoot, err := filepath.EvalSymlinks(storageAbs)
+	if err != nil {
+		return "", fmt.Errorf("resolve workspace storage symlinks: %w", err)
+	}
+	if parent != "" && !pathContained(realRoot, parent) {
+		return "", fmt.Errorf("artifact preimage path %q resolves outside workspace storage: %w",
+			relative, blerrors.ErrValidation)
+	}
+	return target, nil
 }
 
 func validateShipmentItemIDs(ctx context.Context, ws *Workspace, currentShipmentID string, itemIDs []string) error {
@@ -2983,11 +3244,25 @@ func recoverReturnBlockedJournal(ctx context.Context, ws *Workspace, record ship
 
 	recoveryCtx, cancel := boundedShipmentRecoveryContext(ctx)
 	defer cancel()
-	if err := persistArtifact(recoveryCtx, ws, journal.Item, true); err != nil {
-		return fmt.Errorf("restore item %s from journal: %w", journal.Item.ID, err)
-	}
-	if err := persistArtifact(recoveryCtx, ws, journal.Shipment, false); err != nil {
-		return fmt.Errorf("restore shipment %s from journal: %w", journal.Shipment.ID, err)
+	if shipmentPreimage && itemPreimage {
+		for _, artifact := range []*models.Artifact{journal.Item, journal.Shipment} {
+			indexed := cloneArtifact(artifact)
+			// The file is already the authoritative preimage. Only reconcile the
+			// cache, preserving its exact bytes and legacy schema stamp layout.
+			if err := mergeDBOnlyLinksIntoArtifact(recoveryCtx, ws, indexed); err != nil {
+				return fmt.Errorf("restore %s return recovery index links: %w", artifact.ID, err)
+			}
+			if err := bldb.UpsertItem(recoveryCtx, ws.DB, indexed); err != nil {
+				return fmt.Errorf("restore %s return recovery index: %w", artifact.ID, err)
+			}
+		}
+	} else if err := restoreArtifactPreimageFiles(
+		recoveryCtx,
+		ws,
+		journal.PreimageFiles,
+		[]*models.Artifact{journal.Item, journal.Shipment},
+	); err != nil {
+		return fmt.Errorf("restore return-blocked preimage files from journal: %w", err)
 	}
 	if err := removeShipmentOperationEvents(
 		recoveryCtx,
@@ -3048,9 +3323,6 @@ func recoverLegacyReturnBlockedJournal(
 
 	recoveryCtx, cancel := boundedShipmentRecoveryContext(ctx)
 	defer cancel()
-	if err := persistArtifact(recoveryCtx, ws, journal.Shipment, false); err != nil {
-		return fmt.Errorf("restore shipment %s from legacy journal: %w", journal.Shipment.ID, err)
-	}
 	itemPreimageMatches, err := recoveryArtifactMatchesAny(currentItem, []recoveryArtifactCandidate{{artifact: journal.Item}})
 	if err != nil {
 		return fmt.Errorf("compare item %s legacy return recovery preimage: %w", journal.Item.ID, err)
@@ -3059,7 +3331,46 @@ func recoverLegacyReturnBlockedJournal(
 	if pathErr != nil {
 		return fmt.Errorf("restore item %s from legacy journal: %w", journal.Item.ID, pathErr)
 	}
-	if itemPreimageMatches && currentItemPath == targetItemPath {
+	shipmentPreimageMatches, err := recoveryArtifactMatchesAny(
+		currentShipment,
+		[]recoveryArtifactCandidate{{artifact: journal.Shipment}},
+	)
+	if err != nil {
+		return fmt.Errorf("compare shipment %s legacy return recovery preimage: %w", journal.Shipment.ID, err)
+	}
+	currentShipmentPath, targetShipmentPath, shipmentPathErr := resolveArtifactPersistPaths(
+		recoveryCtx,
+		ws,
+		journal.Shipment,
+		false,
+	)
+	if shipmentPathErr != nil {
+		return fmt.Errorf("restore shipment %s from legacy journal: %w", journal.Shipment.ID, shipmentPathErr)
+	}
+	if shipmentPreimageMatches && itemPreimageMatches &&
+		currentShipmentPath == targetShipmentPath && currentItemPath == targetItemPath {
+		for _, indexed := range []*models.Artifact{cloneArtifact(currentItem), cloneArtifact(currentShipment)} {
+			if err := mergeDBOnlyLinksIntoArtifact(recoveryCtx, ws, indexed); err != nil {
+				return fmt.Errorf("restore artifact %s from legacy journal: preserve database-only links: %w",
+					indexed.ID, err)
+			}
+			if err := bldb.UpsertItem(recoveryCtx, ws.DB, indexed); err != nil {
+				return fmt.Errorf("restore artifact %s from legacy journal: upsert item: %w", indexed.ID, err)
+			}
+		}
+		removeReturnBlockedJournal(recoveryCtx, ws, journal.Shipment.ID, journal.Item.ID)
+		return nil
+	}
+	if len(journal.PreimageFiles) > 0 {
+		if err := restoreArtifactPreimageFiles(
+			recoveryCtx,
+			ws,
+			journal.PreimageFiles,
+			[]*models.Artifact{journal.Item, journal.Shipment},
+		); err != nil {
+			return fmt.Errorf("restore legacy return-blocked preimage files: %w", err)
+		}
+	} else if itemPreimageMatches && currentItemPath == targetItemPath {
 		// Reconcile the index without replacing an already-restored canonical file.
 		indexedItem := cloneArtifact(currentItem)
 		if err := mergeDBOnlyLinksIntoArtifact(recoveryCtx, ws, indexedItem); err != nil {
@@ -3068,8 +3379,16 @@ func recoverLegacyReturnBlockedJournal(
 		if err := bldb.UpsertItem(recoveryCtx, ws.DB, indexedItem); err != nil {
 			return fmt.Errorf("restore item %s from legacy journal: upsert item: %w", journal.Item.ID, err)
 		}
-	} else if err := persistArtifact(recoveryCtx, ws, journal.Item, true); err != nil {
-		return fmt.Errorf("restore item %s from legacy journal: %w", journal.Item.ID, err)
+		if err := persistArtifact(recoveryCtx, ws, journal.Shipment, false); err != nil {
+			return fmt.Errorf("restore shipment %s from legacy journal: %w", journal.Shipment.ID, err)
+		}
+	} else {
+		if err := persistArtifact(recoveryCtx, ws, journal.Shipment, false); err != nil {
+			return fmt.Errorf("restore shipment %s from legacy journal: %w", journal.Shipment.ID, err)
+		}
+		if err := persistArtifact(recoveryCtx, ws, journal.Item, true); err != nil {
+			return fmt.Errorf("restore item %s from legacy journal: %w", journal.Item.ID, err)
+		}
 	}
 	removeReturnBlockedJournal(recoveryCtx, ws, journal.Shipment.ID, journal.Item.ID)
 	return nil
