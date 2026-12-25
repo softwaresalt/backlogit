@@ -8,6 +8,11 @@ import (
 
 var validate = validator.New()
 
+// SupportedArtifactSchema is the newest artifact schema this binary supports.
+const SupportedArtifactSchema = 1
+
+var supportedArtifactSchema = SupportedArtifactSchema
+
 // ArtifactStatus represents the lifecycle state of a backlogit artifact.
 type ArtifactStatus string
 
@@ -45,21 +50,24 @@ type DependencyEdge struct {
 
 // Artifact holds the current state of a backlogit work item.
 type Artifact struct {
-	ID           string           `json:"id" yaml:"id" validate:"required"`
-	Title        string           `json:"title" yaml:"title" validate:"required,max=200"`
-	Status       ArtifactStatus   `json:"status" yaml:"status" validate:"required,oneof=queued active blocked review done accepted rejected archived shipped abandoned"`
-	ArtifactType string           `json:"artifact_type" yaml:"artifact_type" validate:"required"`
-	ParentID     string           `json:"parent_id,omitempty" yaml:"parent_id,omitempty"`
-	Sprint       string           `json:"sprint,omitempty" yaml:"sprint,omitempty"`
-	Priority     string           `json:"priority,omitempty" yaml:"priority,omitempty"`
-	Description  string           `json:"description,omitempty" yaml:"description,omitempty"`
-	AssignedTo   string           `json:"assigned_to,omitempty" yaml:"assigned_to,omitempty"`
-	Owner        string           `json:"owner,omitempty" yaml:"owner,omitempty"`
-	Labels       []string         `json:"labels,omitempty" yaml:"labels,omitempty"`
-	Dependencies []DependencyEdge `json:"dependencies,omitempty" yaml:"dependencies,omitempty"`
-	Links        []ArtifactLink   `json:"links,omitempty" yaml:"links,omitempty"`
-	References   []string         `json:"references,omitempty" yaml:"references,omitempty"`
-	Commit       string           `json:"commit,omitempty" yaml:"commit,omitempty"`
+	ID                        string           `json:"id" yaml:"id" validate:"required"`
+	Title                     string           `json:"title" yaml:"title" validate:"required,max=200"`
+	Status                    ArtifactStatus   `json:"status" yaml:"status" validate:"required,oneof=queued active blocked review done accepted rejected archived shipped abandoned"`
+	ArtifactType              string           `json:"artifact_type" yaml:"artifact_type" validate:"required"`
+	ArtifactSchema            int              `json:"artifact_schema,omitempty" yaml:"artifact_schema,omitempty"`
+	ArtifactSchemaError       string           `json:"artifact_schema_error,omitempty" yaml:"-"`
+	ArtifactSchemaUnsupported bool             `json:"artifact_schema_unsupported,omitempty" yaml:"-"`
+	ParentID                  string           `json:"parent_id,omitempty" yaml:"parent_id,omitempty"`
+	Sprint                    string           `json:"sprint,omitempty" yaml:"sprint,omitempty"`
+	Priority                  string           `json:"priority,omitempty" yaml:"priority,omitempty"`
+	Description               string           `json:"description,omitempty" yaml:"description,omitempty"`
+	AssignedTo                string           `json:"assigned_to,omitempty" yaml:"assigned_to,omitempty"`
+	Owner                     string           `json:"owner,omitempty" yaml:"owner,omitempty"`
+	Labels                    []string         `json:"labels,omitempty" yaml:"labels,omitempty"`
+	Dependencies              []DependencyEdge `json:"dependencies,omitempty" yaml:"dependencies,omitempty"`
+	Links                     []ArtifactLink   `json:"links,omitempty" yaml:"links,omitempty"`
+	References                []string         `json:"references,omitempty" yaml:"references,omitempty"`
+	Commit                    string           `json:"commit,omitempty" yaml:"commit,omitempty"`
 	// ArchivedFrom and ArchivedStatus carry archive provenance so an archived
 	// item survives the typed update round-trip (they are written raw by
 	// ArchiveItem and would otherwise be dropped, leaving the record
@@ -101,6 +109,9 @@ func (a *Artifact) ToFrontmatterMap() map[string]any {
 		"artifact_type": a.ArtifactType,
 		"created_at":    a.CreatedAt,
 		"updated_at":    a.UpdatedAt,
+	}
+	if a.ArtifactSchema > 0 {
+		fm["artifact_schema"] = a.ArtifactSchema
 	}
 	if a.ParentID != "" {
 		fm["parent_id"] = a.ParentID

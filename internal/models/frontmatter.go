@@ -51,6 +51,19 @@ func ArtifactFromFrontmatter(fm map[string]any, body string) (*Artifact, error) 
 		UpdatedAt:   NowUTC(),
 	}
 
+	rawSchema, hasArtifactSchema := fm["artifact_schema"]
+	if !hasArtifactSchema {
+		a.ArtifactSchema = SupportedArtifactSchema
+	} else {
+		schema, err := parseArtifactSchema(rawSchema)
+		if err != nil {
+			a.ArtifactSchemaError = err.Error()
+		} else {
+			a.ArtifactSchema = schema
+			a.ArtifactSchemaUnsupported = schema > supportedArtifactSchema
+		}
+	}
+
 	if v, ok := fm["id"].(string); ok {
 		a.ID = v
 	}
@@ -322,6 +335,48 @@ func asInt(v any) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+func parseArtifactSchema(v any) (int, error) {
+	switch schema := v.(type) {
+	case int:
+		return validateArtifactSchema(int64(schema))
+	case int8:
+		return validateArtifactSchema(int64(schema))
+	case int16:
+		return validateArtifactSchema(int64(schema))
+	case int32:
+		return validateArtifactSchema(int64(schema))
+	case int64:
+		return validateArtifactSchema(schema)
+	case uint:
+		return validateArtifactSchemaUint(uint64(schema))
+	case uint8:
+		return validateArtifactSchemaUint(uint64(schema))
+	case uint16:
+		return validateArtifactSchemaUint(uint64(schema))
+	case uint32:
+		return validateArtifactSchemaUint(uint64(schema))
+	case uint64:
+		return validateArtifactSchemaUint(schema)
+	default:
+		return 0, fmt.Errorf("artifact_schema must be a positive integer, got %T", v)
+	}
+}
+
+func validateArtifactSchema(schema int64) (int, error) {
+	maxInt := int64(^uint(0) >> 1)
+	if schema < 1 || schema > maxInt {
+		return 0, fmt.Errorf("artifact_schema must be a positive integer representable as int, got %d", schema)
+	}
+	return int(schema), nil
+}
+
+func validateArtifactSchemaUint(schema uint64) (int, error) {
+	if schema < 1 || schema > uint64(^uint(0)>>1) {
+		return 0, fmt.Errorf("artifact_schema must be a positive integer representable as int, got %d", schema)
+	}
+	return int(schema), nil
 }
 
 func isHierarchicalID(id string) bool {
