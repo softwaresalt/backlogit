@@ -1,0 +1,44 @@
+---
+title: "Ship 224-S session"
+description: "Execution record for shipment 224-S"
+---
+
+# Ship 224-S session
+
+## Operator waivers
+
+* `W1` — Approved by the operator at `2026-12-25T08:35:00Z`.
+  Served-Root Attestation and the Orchestrator Served-Root Handoff MCP
+  attestation/static check are waived for shipment `224-S` only because the
+  backlogit MCP server cannot start in this workspace. All backlog operations
+  use the pinned `.\.bin\backlogit.exe` with
+  `--cwd C:\Source\GitHub\backlogit`. No waiver was requested or granted for
+  other checks. Served workspace root:
+  `C:\Source\GitHub\backlogit`. Served storage root:
+  `C:\Source\GitHub\backlogit\.backlogit`.
+* `W2` — Approved by the operator at `2026-12-25T08:35:00Z`.
+  The P-011 clean-worktree check before branch creation is waived for
+  shipment `224-S` only. The shipment branch is created from `main` while the
+  operator's pre-existing uncommitted work remains in place. The waiver does
+  not permit staging, restoring, resetting, cleaning, or committing that work.
+
+## Protected work in progress
+
+The pre-existing worktree set is recorded in
+`logs\diagnostics\wip-before-224-S.txt`. No listed path may be staged or
+committed by this shipment except for an exact backlog-state path explicitly
+required by the governed protocol.
+
+## Progress
+
+### Wave 1
+
+* `223.001-T` completed
+  * Harness commit: `1893c44de01f5f8fb8f8f4486748a8a431695c34`
+  * Implementation commit: `6983f033bac6bcef21ccd15187ae15d6a45747dd`
+  * Review-fix commit: `cfb35968caa0c97057e2252bb299a3d096ba04a7`
+  * Review outcome: `READY` at `cfb35968`, P0/P1/P2/P3 = `0/0/0/0`
+  * Scoped command passed:
+    `go test -count=1 -run '^TestU223A01_' ./tests/integration`
+  * Compile, vet, format, and lint checks passed
+* All other 27 explicit task members remain non-terminal.
