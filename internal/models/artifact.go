@@ -103,13 +103,17 @@ func (a Artifact) Validate() error {
 // as typed objects {id: <id>, type: <type>} so the type survives rehydration.
 func (a *Artifact) ToFrontmatterMap() map[string]any {
 	fm := map[string]any{
-		"id":              a.ID,
-		"title":           a.Title,
-		"status":          string(a.Status),
-		"artifact_type":   a.ArtifactType,
-		"artifact_schema": SupportedArtifactSchema,
-		"created_at":      a.CreatedAt,
-		"updated_at":      a.UpdatedAt,
+		"id":            a.ID,
+		"title":         a.Title,
+		"status":        string(a.Status),
+		"artifact_type": a.ArtifactType,
+		"created_at":    a.CreatedAt,
+		"updated_at":    a.UpdatedAt,
+	}
+	if a.ArtifactSchema > 0 {
+		fm["artifact_schema"] = a.ArtifactSchema
+	} else if a.ArtifactSchemaError == "" {
+		fm["artifact_schema"] = SupportedArtifactSchema
 	}
 	if a.ParentID != "" {
 		fm["parent_id"] = a.ParentID
