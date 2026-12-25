@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/softwaresalt/backlogit/internal/reserved"
 )
 
 // Sentinel errors returned by the section primitives so callers can distinguish
@@ -99,7 +101,7 @@ func ValidateSectionName(name string) error {
 	if name == "" {
 		return fmt.Errorf("section name must not be empty")
 	}
-	if name == "artifact_schema" {
+	if reserved.IsArtifactSchemaName(name) {
 		return fmt.Errorf("section name %q is reserved for artifact metadata", name)
 	}
 	if strings.Contains(name, "--") {

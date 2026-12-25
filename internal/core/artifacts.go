@@ -17,6 +17,7 @@ import (
 	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/hooks"
 	"github.com/softwaresalt/backlogit/internal/models"
+	"github.com/softwaresalt/backlogit/internal/reserved"
 )
 
 // Option configures artifact creation.
@@ -148,8 +149,10 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	if err := rejectReservedSizingKeysOnCreate(o.Fields); err != nil {
 		return nil, err
 	}
-	if _, present := o.Fields["artifact_schema"]; present {
-		return nil, fmt.Errorf("create carrying reserved custom field %q: %w", "artifact_schema", blerrors.ErrValidation)
+	for name := range o.Fields {
+		if reserved.IsArtifactSchemaName(name) {
+			return nil, fmt.Errorf("create carrying reserved custom field %q: %w", name, blerrors.ErrValidation)
+		}
 	}
 	if _, present := o.Fields[custodyArtifactKey]; present {
 		return nil, fmt.Errorf("create artifact %q carrying %s must route through governed custody operations: %w",
@@ -585,8 +588,10 @@ func updateArtifactUngated(ctx context.Context, ws *Workspace, id string, update
 		return nil, fmt.Errorf("field %q is immutable and cannot be changed", "id")
 	}
 	if fields, ok := updates["custom_fields"].(map[string]any); ok {
-		if _, present := fields["artifact_schema"]; present {
-			return nil, fmt.Errorf("update carrying reserved custom field %q: %w", "artifact_schema", blerrors.ErrValidation)
+		for name := range fields {
+			if reserved.IsArtifactSchemaName(name) {
+				return nil, fmt.Errorf("update carrying reserved custom field %q: %w", name, blerrors.ErrValidation)
+			}
 		}
 	}
 

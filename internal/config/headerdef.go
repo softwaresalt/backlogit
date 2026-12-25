@@ -8,6 +8,8 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"gopkg.in/yaml.v3"
+
+	"github.com/softwaresalt/backlogit/internal/reserved"
 )
 
 // HeaderDefConfig holds the parsed header-def.yaml configuration defining
@@ -71,9 +73,11 @@ func validateReservedHeaderDefFields(cfg *HeaderDefConfig) error {
 		if typeCfg == nil {
 			continue
 		}
-		if _, present := typeCfg.Fields["artifact_schema"]; present {
-			return fmt.Errorf("load header-def.yaml: artifact type %q defines reserved field %q",
-				artifactType, "artifact_schema")
+		for name := range typeCfg.Fields {
+			if reserved.IsArtifactSchemaName(name) {
+				return fmt.Errorf("load header-def.yaml: artifact type %q defines reserved field %q",
+					artifactType, name)
+			}
 		}
 	}
 	return nil
