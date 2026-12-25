@@ -3,9 +3,11 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
+	"gopkg.in/yaml.v3"
 
 	corerrors "github.com/softwaresalt/backlogit/internal/errors"
 )
@@ -73,10 +75,11 @@ func toolsDirFirstSegment(toolsDir string) string {
 
 // WorkspaceConfig holds the parsed workspace configuration.
 type WorkspaceConfig struct {
-	ArtifactTypes map[string]*ArtifactTypeConfig `yaml:"artifact_types" validate:"required,min=1"`
-	Fields        map[string]*FieldConfig        `yaml:"fields"`
-	BugLevel      int                            `yaml:"bug_level,omitempty" validate:"omitempty,oneof=2 3"`
-	MaxSlugLength int                            `yaml:"max_slug_length" validate:"gte=10,lte=200"`
+	ArtifactTypes  map[string]*ArtifactTypeConfig `yaml:"artifact_types" validate:"required,min=1"`
+	Fields         map[string]*FieldConfig        `yaml:"fields"`
+	BugLevel       int                            `yaml:"bug_level,omitempty" validate:"omitempty,oneof=2 3"`
+	ArtifactSchema int                            `yaml:"-"`
+	MaxSlugLength  int                            `yaml:"max_slug_length" validate:"gte=10,lte=200"`
 	// ToolsDir configures the workspace-relative subdirectory where pinned tool binaries reside.
 	ToolsDir            string              `yaml:"tools_dir,omitempty"`
 	QueueLayout         *QueueLayoutConfig  `yaml:"queue_layout"`
@@ -101,6 +104,67 @@ type WorkspaceConfig struct {
 	// TrustAnchors declares verification-key trust anchors (168-F). Declaration
 	// only; see TrustAnchor.
 	TrustAnchors []TrustAnchor `yaml:"trust_anchors,omitempty"`
+}
+
+// UnmarshalYAML decodes a workspace config while accepting the legacy barrier
+// encoding N-schemaM for bug_level.
+func (c *WorkspaceConfig) UnmarshalYAML(node *yaml.Node) error {
+	normalized := *node
+	normalized.Content = append([]*yaml.Node(nil), node.Content...)
+
+	artifactSchema := 0
+	mapping := &normalized
+	if mapping.Kind == yaml.DocumentNode && len(mapping.Content) == 1 {
+		mapping = mapping.Content[0]
+	}
+	if mapping.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(mapping.Content); i += 2 {
+			if mapping.Content[i].Value != "bug_level" || mapping.Content[i+1].Kind != yaml.ScalarNode {
+				continue
+			}
+
+			value := mapping.Content[i+1]
+			if value.Tag != "!!str" {
+				continue
+			}
+
+			level, schema, err := parseBugLevelSchemaEncoding(value.Value)
+			if err != nil {
+				return err
+			}
+			replacement := *value
+			replacement.Tag = "!!int"
+			replacement.Value = strconv.Itoa(level)
+			mapping.Content = append([]*yaml.Node(nil), mapping.Content...)
+			mapping.Content[i+1] = &replacement
+			artifactSchema = schema
+			break
+		}
+	}
+
+	type rawWorkspaceConfig WorkspaceConfig
+	if err := normalized.Decode((*rawWorkspaceConfig)(c)); err != nil {
+		return fmt.Errorf("decode workspace config: %w", err)
+	}
+	c.ArtifactSchema = artifactSchema
+	return nil
+}
+
+func parseBugLevelSchemaEncoding(value string) (int, int, error) {
+	levelText, schemaText, found := strings.Cut(value, "-schema")
+	if !found || levelText == "" || schemaText == "" || strings.Contains(schemaText, "-schema") {
+		return 0, 0, fmt.Errorf("bug_level %q must be an integer or N-schemaM: %w", value, corerrors.ErrValidation)
+	}
+
+	level, err := strconv.Atoi(levelText)
+	if err != nil || level <= 0 {
+		return 0, 0, fmt.Errorf("bug_level %q has invalid level: %w", value, corerrors.ErrValidation)
+	}
+	schema, err := strconv.Atoi(schemaText)
+	if err != nil || schema <= 0 {
+		return 0, 0, fmt.Errorf("bug_level %q has invalid artifact schema: %w", value, corerrors.ErrValidation)
+	}
+	return level, schema, nil
 }
 
 // ReconcileConfig configures governed shipment-reconciliation evidence trust
