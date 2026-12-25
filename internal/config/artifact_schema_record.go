@@ -72,16 +72,15 @@ func ReadWorkspaceSchemaRequirement(workspacePath string) (ArtifactSchemaRecord,
 // ReadWorkspaceSchemaRequirementLenient reads a record while allowing a valid
 // requirement newer than the current binary.
 func ReadWorkspaceSchemaRequirementLenient(workspacePath string) (ArtifactSchemaRecord, error) {
-	path := filepath.Join(workspacePath, ArtifactSchemaRecordFilename)
-	data, err := os.ReadFile(path)
+	data, found, err := readWorkspaceArtifactSchemaRecord(workspacePath)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return ArtifactSchemaRecord{
-				ContractFormat: workspaceContractFormat,
-				ArtifactSchema: 1,
-			}, nil
-		}
-		return ArtifactSchemaRecord{}, fmt.Errorf("read workspace artifact schema requirement: %w", err)
+		return ArtifactSchemaRecord{}, err
+	}
+	if !found {
+		return ArtifactSchemaRecord{
+			ContractFormat: workspaceContractFormat,
+			ArtifactSchema: 1,
+		}, nil
 	}
 
 	record, err := decodeArtifactSchemaRecord(data)
@@ -89,6 +88,58 @@ func ReadWorkspaceSchemaRequirementLenient(workspacePath string) (ArtifactSchema
 		return ArtifactSchemaRecord{}, err
 	}
 	return record, nil
+}
+
+func readWorkspaceArtifactSchemaRecord(workspacePath string) ([]byte, bool, error) {
+	root, err := os.OpenRoot(workspacePath)
+	if err != nil {
+		return nil, false, fmt.Errorf("open workspace root for artifact schema requirement: %w", err)
+	}
+	defer func() {
+		// The pinned read-only root is released best-effort after all reads complete.
+		_ = root.Close()
+	}()
+
+	info, err := root.Lstat(ArtifactSchemaRecordFilename)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("inspect workspace artifact schema requirement: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, false, fmt.Errorf(
+			"workspace artifact schema requirement %q is redirected or not regular: %w",
+			ArtifactSchemaRecordFilename,
+			ErrWorkspaceSchemaUnsupported,
+		)
+	}
+
+	file, err := root.Open(ArtifactSchemaRecordFilename)
+	if err != nil {
+		return nil, false, fmt.Errorf("open workspace artifact schema requirement: %w", err)
+	}
+	defer func() {
+		// The read-only record handle is released after the content and identity checks.
+		_ = file.Close()
+	}()
+
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return nil, false, fmt.Errorf("stat opened workspace artifact schema requirement: %w", err)
+	}
+	if !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+		return nil, false, fmt.Errorf(
+			"workspace artifact schema requirement %q changed or is no longer regular: %w",
+			ArtifactSchemaRecordFilename,
+			ErrWorkspaceSchemaUnsupported,
+		)
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil, false, fmt.Errorf("read workspace artifact schema requirement: %w", err)
+	}
+	return data, true, nil
 }
 
 // WriteArtifactSchemaRecord atomically writes the supported workspace
@@ -138,10 +189,45 @@ func decodeArtifactSchemaRecord(data []byte) (ArtifactSchemaRecord, error) {
 			err,
 		)
 	}
+	if err := requireStringContractFormatNode(data); err != nil {
+		return ArtifactSchemaRecord{}, err
+	}
 	if err := validateArtifactSchemaRecordLenient(record); err != nil {
 		return ArtifactSchemaRecord{}, err
 	}
 	return record, nil
+}
+
+func requireStringContractFormatNode(data []byte) error {
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return fmt.Errorf(
+			"parse workspace artifact schema requirement: %w: %w",
+			ErrWorkspaceSchemaUnsupported,
+			err,
+		)
+	}
+	if len(document.Content) != 1 {
+		return nil
+	}
+	mapping := document.Content[0]
+	if mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value != "contract_format" {
+			continue
+		}
+		if mapping.Content[i+1].Tag != "!!str" {
+			return fmt.Errorf(
+				"invalid workspace contract_format YAML tag %q: %w",
+				mapping.Content[i+1].Tag,
+				ErrWorkspaceSchemaUnsupported,
+			)
+		}
+		return nil
+	}
+	return nil
 }
 
 func validateArtifactSchemaRecord(record ArtifactSchemaRecord) error {

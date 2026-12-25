@@ -1,11 +1,17 @@
 package config
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestU223A17_WorkspaceSchemaRecordDeclarationShape(t *testing.T) {
@@ -51,5 +57,110 @@ func TestU223A17_WorkspaceSchemaRecordDeclarationShape(t *testing.T) {
 	})
 	if !foundRecord {
 		t.Error("artifact-schema.yaml is not classified in db manifest")
+	}
+}
+
+func TestU223A17_RejectsRedirectedAndNonRegularRequirementRecords(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, workspace, recordPath string)
+	}{
+		{
+			name: "file symlink",
+			setup: func(t *testing.T, workspace, recordPath string) {
+				t.Helper()
+				target := filepath.Join(workspace, "target.yaml")
+				require.NoError(t, os.WriteFile(target, []byte("contract_format: \"1\"\nartifact_schema: 1\n"), 0o600))
+				if err := os.Symlink(target, recordPath); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			},
+		},
+		{
+			name: "dangling symlink",
+			setup: func(t *testing.T, _, recordPath string) {
+				t.Helper()
+				if err := os.Symlink("missing-target.yaml", recordPath); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			},
+		},
+		{
+			name: "directory",
+			setup: func(t *testing.T, _, recordPath string) {
+				t.Helper()
+				require.NoError(t, os.Mkdir(recordPath, 0o700))
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			recordPath := filepath.Join(workspace, ArtifactSchemaRecordFilename)
+			tt.setup(t, workspace, recordPath)
+
+			_, err := ReadWorkspaceSchemaRequirementLenient(workspace)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrWorkspaceSchemaUnsupported)
+		})
+	}
+}
+
+func TestU223A17_MissingRequirementDefaultsToOne(t *testing.T) {
+	t.Parallel()
+
+	record, err := ReadWorkspaceSchemaRequirementLenient(t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, ArtifactSchemaRecord{
+		ContractFormat: workspaceContractFormat,
+		ArtifactSchema: 1,
+	}, record)
+}
+
+func TestU223A17_ContractFormatRequiresStringYAMLTag(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "numeric scalar",
+			yaml: "contract_format: 1\nartifact_schema: 1\n",
+		},
+		{
+			name: "explicit integer tag",
+			yaml: "contract_format: !!int \"1\"\nartifact_schema: 1\n",
+		},
+		{
+			name: "duplicate field",
+			yaml: "contract_format: \"1\"\ncontract_format: \"1\"\nartifact_schema: 1\n",
+		},
+		{
+			name: "unknown field",
+			yaml: "contract_format: \"1\"\nartifact_schema: 1\nunknown: true\n",
+		},
+		{
+			name: "multiple documents",
+			yaml: "contract_format: \"1\"\nartifact_schema: 1\n---\ncontract_format: \"1\"\nartifact_schema: 1\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			require.NoError(t, os.WriteFile(
+				filepath.Join(workspace, ArtifactSchemaRecordFilename),
+				[]byte(tt.yaml),
+				0o600,
+			))
+
+			_, err := ReadWorkspaceSchemaRequirementLenient(workspace)
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, ErrWorkspaceSchemaUnsupported), err)
+		})
 	}
 }
