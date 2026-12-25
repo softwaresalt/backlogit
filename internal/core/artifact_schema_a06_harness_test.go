@@ -61,10 +61,8 @@ func TestU223A06_TypedAndDoctorWritersStamp(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ws := newArtifactSchemaWriterWorkspace(t, "223.006-T", "queued")
-			path, err := core.FindArtifactPath(t.Context(), ws, "223.006-T")
-			require.NoError(t, err)
 			tt.run(t, ws, "223.006-T")
-			path, err = core.FindArtifactPath(t.Context(), ws, "223.006-T")
+			path, err := core.FindArtifactPath(t.Context(), ws, "223.006-T")
 			require.NoError(t, err)
 			assertArtifactSchemaOne(t, path)
 		})

@@ -15,14 +15,12 @@ import (
 )
 
 // archivedFromGolden is the byte-exact output of rewriteArchivedFromField for a
-// self-referential record, captured from the PRE-refactor implementation (068.004-T).
-// The U4 migration onto internal/mdfront MUST reproduce this byte-for-byte:
-// sorted-key frontmatter, archived_from rewritten to the canonical queue path,
-// and the CRLF body preserved verbatim.
+// self-referential record. The output pins sorted-key frontmatter, the canonical
+// queue path, the required artifact schema stamp, and the verbatim CRLF body.
 const (
 	archivedFromSelfRefIn = "---\nid: 200-T\ntitle: Self ref\nstatus: archived\nartifact_type: task\narchived_from: .backlogit/archive/200-T.md\n---\nBody line 1\r\nBody line 2\n"
 	archivedFromNewValue  = ".backlogit/queue/200-T.md"
-	archivedFromGolden    = "---\narchived_from: .backlogit/queue/200-T.md\nartifact_type: task\nid: 200-T\nstatus: archived\ntitle: Self ref\n---\nBody line 1\r\nBody line 2\n"
+	archivedFromGolden    = "---\narchived_from: .backlogit/queue/200-T.md\nartifact_schema: 1\nartifact_type: task\nid: 200-T\nstatus: archived\ntitle: Self ref\n---\nBody line 1\r\nBody line 2\n"
 )
 
 // TestRewriteArchivedFromField_SelfRefByteIdentical pins that the repair rewrites
@@ -39,10 +37,11 @@ func TestRewriteArchivedFromField_SelfRefByteIdentical(t *testing.T) {
 	assert.True(t, bytes.HasSuffix(out, []byte("Body line 1\r\nBody line 2\n")),
 		"body bytes must be preserved verbatim")
 
-	// Only archived_from changed: every other field keeps its original value.
+	// The schema stamp is required; all original fields keep their values.
 	fm, _, perr := models.ParseFrontmatter(string(out))
 	require.NoError(t, perr)
 	assert.Equal(t, ".backlogit/queue/200-T.md", fm["archived_from"])
+	assert.Equal(t, 1, fm["artifact_schema"])
 	assert.Equal(t, "200-T", fm["id"])
 	assert.Equal(t, "task", fm["artifact_type"])
 	assert.Equal(t, "archived", fm["status"])
