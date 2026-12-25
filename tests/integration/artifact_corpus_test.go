@@ -34,13 +34,16 @@ func TestU223A01_HistoricalArtifactCorpus(t *testing.T) {
 	workspaceRoot := setupIntegrationWorkspace(t)
 	storageRoot := core.WorkspaceStorageRoot(workspaceRoot)
 	expected := make(map[string]*models.Artifact, len(fixtures))
+	formats := make(map[string]struct{}, len(fixtures))
 	archivedWithoutStatus := false
 
 	for _, fixture := range fixtures {
 		ext := filepath.Ext(fixture)
 		require.NotEmpty(t, ext, "corpus fixture %s must use a non-.md suffix", fixture)
-		require.NotEqual(t, ".md", strings.ToLower(ext),
+		normalizedExt := strings.ToLower(ext)
+		require.NotEqual(t, ".md", normalizedExt,
 			"corpus fixture %s must use a non-.md suffix", fixture)
+		formats[normalizedExt] = struct{}{}
 
 		raw, readErr := os.ReadFile(fixture)
 		require.NoError(t, readErr, "read corpus fixture %s", fixture)
@@ -69,6 +72,8 @@ func TestU223A01_HistoricalArtifactCorpus(t *testing.T) {
 		require.NoError(t, os.WriteFile(destination, raw, 0o600),
 			"materialize corpus fixture %s", fixture)
 	}
+	require.GreaterOrEqual(t, len(formats), 3,
+		"historical artifact corpus must represent at least three distinct suffix formats")
 	require.True(t, archivedWithoutStatus,
 		"corpus must include an archived record without archived_status")
 
@@ -92,17 +97,25 @@ func TestU223A01_HistoricalArtifactCorpus(t *testing.T) {
 	for _, artifact := range indexed {
 		indexedByID[artifact.ID] = artifact
 	}
+
+	sizedArtifact, ok := expected["900.002-T"]
+	require.True(t, ok, "corpus must include the sized historical task")
+	assert.Equal(t, "M", sizedArtifact.CustomFields["size"],
+		"sized corpus fixture must preserve size M")
+	assert.Equal(t, "medium", sizedArtifact.CustomFields["complexity"],
+		"sized corpus fixture must preserve medium complexity")
+
 	for id, source := range expected {
 		actual, ok := indexedByID[id]
 		require.True(t, ok, "corpus artifact %s was not indexed", id)
 		assert.Equal(t, source.Status, actual.Status, "artifact %s status must survive", id)
-		for _, sizingField := range []string{"size", "complexity"} {
-			if value, present := source.CustomFields[sizingField]; present {
-				assert.Equal(t, value, actual.CustomFields[sizingField],
-					"artifact %s %s must survive indexing", id, sizingField)
-			}
-		}
 	}
+
+	indexedSizedArtifact := indexedByID["900.002-T"]
+	assert.Equal(t, "M", indexedSizedArtifact.CustomFields["size"],
+		"sized corpus artifact size must survive indexing")
+	assert.Equal(t, "medium", indexedSizedArtifact.CustomFields["complexity"],
+		"sized corpus artifact complexity must survive indexing")
 }
 
 func collectArtifactCorpusFixtures(t *testing.T, root string) []string {
