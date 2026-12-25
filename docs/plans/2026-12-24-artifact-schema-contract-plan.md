@@ -108,8 +108,34 @@ Out of scope: GSD delivery-order steps 2 and 4, section 6.3 (V7 to V9) and secti
 `code`, `severity` (`error` or `warning`), `path`, `id` and a fixed `detail` template with
 workspace-relative paths and no raw file content. Exit 0 means no error findings, 1 means
 error findings and 2 means verification could not run. MCP returns a normal result with
-`ok: false` for findings and an error only when verification cannot run. F2 findings are
+`ok: false` for error findings and an error only when verification cannot run. A warning
+changes neither `ok` nor the exit code, so it is not a V8 finding. F2 findings are
 warnings. `internal/schemacontract` owns both commands; `internal/core` never imports it.
+
+### Write confirmation (audit history)
+
+The typed writers append their audit event before the write (W3), so a failed write leaves
+an event for a value that was never stored. `schema verify` therefore needs a second event:
+
+* The writers of the seven fields are the size seam, the complexity seam and the two
+  `allowed_files` paths (update and create). Each puts a unique `write_id` in its audit
+  event. After the write is durable (for a create, after the whole create succeeds), it
+  appends a `field_write_confirmed` event under the same held C. That event carries the
+  `write_id`, the field group (size, complexity or `allowed_files`) and the values of the
+  group's keys as written; an absent key was removed or never set
+* A failed or indeterminate write is not confirmed. A failed confirmation append after a
+  successful write keeps the write, logs a warning and returns success
+* `schema verify` reports the error `audited_field_missing` only when the latest
+  confirmation for a field group holds a key that the record now lacks, and no unconfirmed
+  audit entry for that group follows it. Otherwise a missing audited value, including one
+  whose only entries are unconfirmed, is the warning `audit_unconfirmed`. A present value
+  produces neither
+* Limit: records written before confirmation events existed, including by 1.13.0, only warn
+* Apply, rollback, unarchive conversion and legacy stamping move or stamp values without
+  changing them, so they append neither event. `verify` reads either location through the
+  effective accessor (C04)
+* The emitter ships in R3 (C21, C22). R3 and R4 are one release, so every binary that runs
+  the D14 check also confirms its own writes
 
 ## Requirements Trace
 
@@ -121,13 +147,13 @@ warnings. `internal/schemacontract` owns both commands; `internal/core` never im
 | S9 | External (GSD); A02 and B03 supply the data |
 | V1 | B03, B04, D02 |
 | V2 | A17, A18, A20, A21 |
-| V3 | B05 to B08, D13, D14 |
+| V3 | B05 to B08, C21, C22, D13, D14 |
 | V4, V5, V6 | A19 to A22, D01, D06, D08, D16, D17, D18, D19 |
 | F1 to F4 | C01 to C05, C08 |
 | F5 | B09, C19 |
 | F6, F7 | C09 (RD1) |
 | A1 to A5 | C02, C03, C10 to C12 |
-| W1 to W4 | C08, C10 to C12, C16 to C18 |
+| W1 to W4 | C08, C10 to C12, C16 to C18, C21, C22 |
 | R1, R2, R3 | C07, C13 to C15 |
 | M1 to M8 | C10, D02 to D12, D18, D19 |
 | B1, B2 | A01, A02, C03, C04 |
@@ -241,11 +267,14 @@ released without R4.
 | C18 | Survival: claim, block, unblock, return, ship, cascade close, reconstitute, custody | `tests/integration/schema2_shipment_survival_test.go` | Same assertion, on indexed items | M / medium / none |
 | C19 | Schema 2 JSON Schema and fixtures; stamp required to be 2 | `schemas/artifact/2.schema.json`, `internal/schemacontract/testdata` | Schema and Go agree | S / medium / none |
 | C20 | One stamp-for-new-record function, reading the workspace requirement under the creator's exclusion lock (allocator lock in `CreateArtifact`, lifecycle global in reconstitute), used by every creator | `internal/models/artifact_schema.go`, `internal/core/artifacts.go`, `internal/core/shipment_reconstitute_exec.go` | Under the test seam, created and reconstituted records follow the workspace, including a change made while the create waits for the lock | S / medium / HA |
+| C21 | Write-confirmed event type and confirm helper; size and complexity writers add `write_id` to the audit event and append the confirmation after the durable write, under the held C | `internal/events/stream.go`, `internal/core/audit_confirm.go`, `internal/core/artifact_size.go`, `internal/core/artifact_complexity.go` | A failed write leaves no confirmation; a failed confirmation append keeps the write and returns success | S / medium / HA |
+| C22 | `allowed_files` update and create paths add `write_id` and confirm through the C21 helper | `internal/core/artifact_allowed_files.go`, `internal/core/artifacts.go` | Same two cases; a create that is compensated is never confirmed; a clear is confirmed without the key | S / medium / HA |
 
 R3 dependencies: C03 after C01 and C02; C04 after C01 and C03; C05 after C04; C06 after
 C01; C07 after C03 and C04; C08 after C04 and C06; C09 after C03; C10 after C06, C09 and
-C04; C20 after C01; C11 and C12 after C10 and C20; C13 after C07; C14 after C04; C15 after
-C04 and C07; C16 and C17 after C08 and C10; C18 after C08, C10 and C07; C19 after C03.
+C04; C20 after C01; C21 after C08; C22 after C10 and C21; C11 and C12 after C10 and C20;
+C13 after C07; C14 after C04; C15 after C04 and C07; C16 and C17 after C08 and C10; C18
+after C08, C10 and C07; C19 after C03.
 
 ### R4: barrier, supported schema 2 and migration
 
@@ -264,11 +293,11 @@ C04 and C07; C16 and C17 after C08 and C10; C18 after C08, C10 and C07; C19 afte
 | D11 | Legacy stamping core: one-line atomic insertion without the rebuild writer, gated, contained, symlinks refused; active refusal; reports unparseable and unstamped schema 2 items (M8); holds only the artifact lock and appends no item-log event | `internal/core/migrate_stamp_legacy.go` | One added line, CRLF and missing final newline kept, second run no-op | M / medium / HA |
 | D12 | `migrate --stamp-legacy [--dry-run]` with `--confirm` for live runs, keeping the core active-workspace refusal | `internal/cli/migrate.go` | Dry run lists files and changes nothing (acceptance 12); a live run without `--confirm` is refused and writes nothing; refused while any item or shipment is active | XS / low / HA |
 | D13 | Verify location checks: dual values, legacy keys, non-archived stamp other than 2, non-task sizing as warning | `internal/schemacontract/verify.go` | Each code reproduced; archived legacy passes | S / medium / HA |
-| D14 | Verify values and audit: invalid fields; audited field now missing; warnings for `allowed_files` differing from the last audited value and `audit_unavailable` when logs are absent (RD12) | `internal/schemacontract/verify.go` | Stripped field detected (acceptance 7); cleared field not flagged | M / medium / HA |
+| D14 | Verify values and audit: invalid fields; error `audited_field_missing` only for a confirmed write whose value is now missing; warnings `audit_unconfirmed`, `allowed_files` differing from the last audited value and `audit_unavailable` when logs are absent (RD12) | `internal/schemacontract/verify.go` | Table: confirmed then stripped is an error (acceptance 7); confirmed clear, or a value moved by apply or rollback, is not flagged; write failed after the audit append, confirmation append failed after a successful write, and pre-confirmation history never produce an error | M / medium / HA |
 | D15 | Inject failure at every boundary of apply and rollback, with merge-mixed fixtures; all seven keys survive apply and resume | `tests/integration/migrate_artifact_schema_interrupt_test.go` | Every state resumes or rolls back; the barrier is present whenever any item may hold schema 2 fields | M / medium / none |
 | D16 | Compatibility test behind a `compat` build tag against 1.13.0 and the first stamping release, including interrupted states (acceptance 4, 5). Both binaries are pinned by version, asset name and SHA-256 in a committed pin file. Prerequisite: the first train (R1 plus R2) is published as a release. The two states before the barrier is written and after rollback removes it are exempt and assert no schema 2 fields exist | `tests/compat/old_binary_test.go`, `tests/compat/testdata/old_binary_pins.json` | Refusal and no item change; each binary's SHA-256 verified against its pin before execution; a missing pin or binary fails, never skips | M / medium / none |
 | D17 | Required CI step: fetch both pinned release binaries (1.13.0 and the first stamping release) into an ignored workspace directory, `contents: read`, no secrets; verify both against the committed pins before either is made executable or run, failing closed on a missing pin, a missing binary or a mismatch | `.github/workflows/ci.yml` | Step fails, never skips; nothing from the download runs before both pin checks | S / low / none |
-| D18 | Migration guide, frontmatter and SQL reference, `json_extract` release note, stop-all-servers step, recovery including removal of the untracked record file, and the allocator lock's position in the lock-order contract | `docs/design-docs/artifact-schema-migration.md`, `docs/design-docs/artifact-mutation-lock-order.md` | Docline and markdown gates pass | S / trivial / none |
+| D18 | Migration guide, frontmatter and SQL reference, `json_extract` release note, stop-all-servers step, recovery including removal of the untracked record file, the audit finding codes and their recovery, and the allocator lock's position in the lock-order contract | `docs/design-docs/artifact-schema-migration.md`, `docs/design-docs/artifact-mutation-lock-order.md` | Docline and markdown gates pass | S / trivial / none |
 | D19 | Creation exclusion: apply, rollback and legacy stamping take the lifecycle global lock (no pending recovery) then the ID allocator lock before preflight and hold both until they return; the workspace-directory rename refuses while a migration journal exists | `internal/core/migrate_artifact_schema.go`, `internal/core/migrate_stamp_legacy.go`, `internal/core/migrate_workspace_dir.go` | Interleaving table (apply, rollback, stamping): a create paused after the gate finishes before inventory capture and is in the inventory; a create started during the run waits or fails closed and never writes a stale stamp | M / medium / HA |
 
 R4 dependencies: D02 after D01; D03, D04, D13 after D02; D05 after D01; D06 after D05;
@@ -322,6 +351,7 @@ R4 does not release. A locally built binary is not a substitute.
 | Installed pinned binary strips stamps | Harmless in schema 1; the barrier protects schema 2 |
 | A claimed task is moved back to `queued` to widen `allowed_files` without a reason | Accepted per A5; every edit is audited with old and new values (RD12) |
 | Item logs are gitignored, so audit checks are local only | `audit_unavailable` warning (D14) |
+| Item logs outlive a branch switch or a Git revert, so a confirmed value the checked-out record never had is reported missing, and V8 then fails closed | Not solved by this design; D18 documents recovery (set the value again through the typed command) |
 | A write prepared before the migration lands after it | Creation and migration exclusion (D19, INV9), gate after lock acquisition, stamp-lowering guard |
 | A 1.13.0 process already waiting for the allocator lock writes after the run | Convergent re-run, `schema verify`, V6 |
 | Dormant branch `softwaresalt-shipment-branch-binding` edits `artifacts.go`, `shipment.go`, `cli/shipment.go`, `mcp/tools.go` | Expect conflicts; do not merge or modify the branch |
@@ -398,6 +428,7 @@ fixes and line-ending renormalization.
 | INV7 | Every earlier artifact stays readable and indexed | A01 |
 | INV8 | No planned writer requests the item-log lock (C) while holding the artifact lock (B) | C08, C10 |
 | INV9 | While apply, rollback or legacy stamping runs, no binary that carries the gate creates, relocates or removes a record, and no create prepared before the run writes after it with the old requirement | A21, A25, A26, C20, D19 |
+| INV10 | A write is confirmed only after it is durable; a failed confirmation never fails or reverts the write; `verify` reports a missing audited value as an error only when a confirmed write set it | C21, C22, D14 |
 
 ### Added Requirements
 
@@ -458,6 +489,11 @@ These edits were not re-reviewed by the plan-review personas.
   A25 and A26 put delete, relocation and queue-layout renames under lifecycle global
 * D16 and D17 now pin and verify both old binaries. Publishing the first train is a stated
   D16 prerequisite, enforced by a hold on `227-S`
+* Audit confirmation (extra review round authorized by the operator on 2026-12-25T00:33Z):
+  audit events are appended before the write, so one failed write made D14 report a false
+  missing field. The writers now append a second `field_write_confirmed` event (new units
+  C21 and C22, INV10), and only a confirmed value can fail `verify`. V3 in the requirements
+  document was reworded to match
 
 ## Plan Review
 

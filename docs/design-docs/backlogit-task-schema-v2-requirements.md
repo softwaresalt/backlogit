@@ -145,7 +145,8 @@ Keep this shape tool-neutral so other sidecars can adopt it.
 * **V3.** `backlogit schema verify --format json` is read-only and exits non-zero on: invalid values,
   a key in both locations with different values, legacy keys on non-archived items in a schema 2
   workspace, a non-archived item there without `artifact_schema: 2`, a record newer than the
-  workspace, and a field that the audit log says was set but is now missing.
+  workspace, and a field that the audit log confirms was written, and not later cleared, but is now
+  missing. An audit entry without a write confirmation only warns.
 
 ### 6.2 Compatibility barrier against older binaries
 
