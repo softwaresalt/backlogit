@@ -15,9 +15,9 @@ title: 'Stage memory: DE4988CC artifact schema contract, staged as 224-S to 227-
 * Plan: `docs/plans/2026-12-24-artifact-schema-contract-plan.md`
 * Plan review: attempt 1 FAIL, attempt 2 FAIL, attempt 3 `ADVISORY` with no P0 or P1.
   The operator confirmed on 2026-12-24T22:26Z ("Plan approved.")
-* Harvest complete: features `223-F` to `226-F`, 77 tasks, 111 dependency edges, every task
+* Harvest complete: features `223-F` to `226-F`, 79 tasks, 115 dependency edges, every task
   sized with complexity and one `harness-surface` label
-* Queued shipments: `224-S` (R1, 27 items), `225-S` (R2, 11), `226-S` (R3, 23), `227-S`
+* Queued shipments: `224-S` (R1, 29 items), `225-S` (R2, 11), `226-S` (R3, 23), `227-S`
   (R4, 20), chained with `blocks` edges. `224-S` carries `dag-root`
 * `226-S` is on hold for GSD delivery-order step 2 (stash `3358D040`): label
   `hold:gsd-step-2` fails GSD `hold_eligibility`; a description clause alone does not
@@ -30,6 +30,10 @@ title: 'Stage memory: DE4988CC artifact schema contract, staged as 224-S to 227-
   durable write (`225.021-T` C21, `225.022-T` C22, INV10) so D14 cannot report a false
   missing field; V3 in the requirements document was reworded. Open: item logs that outlive
   a branch switch or Git revert can still produce that error
+* Last review round (2026-12-25T01:20Z): added `223.027-T` (A27) and `223.028-T` (A28) to
+  close file-scope gaps in the `224-S` preflight tasks. Operator accepted six other findings
+  as residual risk: stash `3B97C4C5` (`226-S`) and `ABCB4C23` (`227-S`), each to be resolved
+  before that hold is lifted
 * `DE4988CC` was harvested into `223-F`
 * Follow-up stash entries: `A7E54EC8` (hack retirement), `3358D040` (GSD prerequisites),
   `D6594A47` (reconcile keys dropped by the rebuild writer), `BEE236AD` (release-train

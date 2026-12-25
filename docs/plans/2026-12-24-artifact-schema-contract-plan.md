@@ -141,7 +141,7 @@ an event for a value that was never stored. `schema verify` therefore needs a se
 
 | Requirement | Units |
 | --- | --- |
-| S1, S2, S4, S5, S6, S8 | A02 to A14, A23 to A26, D02 |
+| S1, S2, S4, S5, S6, S8 | A02 to A14, A23 to A28, D02 |
 | S3 | B09, C19 (RD3) |
 | S7 | A02, A15, A16 |
 | S9 | External (GSD); A02 and B03 supply the data |
@@ -197,8 +197,10 @@ docs/cli-reference`.
 | A06 | Guard size, complexity and doctor repair writers | `internal/core/artifact_size.go`, `internal/core/artifact_complexity.go`, `internal/core/doctor.go` | Stamp added, body kept, refusal logs no audit event | S / low / HA |
 | A07 | Exported core section-rewrite operation: artifact lock, guard, atomic write | `internal/core/artifact_section_write.go` | Stamps; refusal leaves no temp file | S / medium / HA |
 | A08 | Governed writer refuses newer, invalid and lowering writes; persist checks before audit append and target removal | `internal/core/artifacts.go`, `internal/core/shipment.go` | Stale database row cannot overwrite; log unchanged on refusal | M / medium / HA |
-| A09 | Preflight helper; claim, ship, cascade archive, auto-archive | `internal/core/artifact_schema_preflight.go`, `internal/core/shipment.go`, `internal/core/archive.go` | One newer member: no journal, all files unchanged | M / medium / HA |
-| A10 | Preflight manifest add, remove, move, reorder, block, unblock, return, dispose and recovery entry points | `internal/core/shipment_ops.go`, `internal/core/shipment_disposition.go`, `internal/core/shipment_recovery.go` | Same assertion, table-driven | M / medium / HA |
+| A09 | Preflight helper; claim, ship, cascade archive, auto-archive | `internal/core/artifact_schema_preflight.go`, `internal/core/shipment.go`, `internal/core/shipment_lifecycle.go`, `internal/core/archive.go` | One newer member: no journal, all files unchanged | M / medium / HA |
+| A10 | Preflight manifest remove, move, reorder and dispose entry points | `internal/core/shipment_ops.go`, `internal/core/shipment_manifest.go`, `internal/core/shipment_disposition.go` | Same assertion, table-driven | S / medium / HA |
+| A27 | Preflight shipment add, block, unblock and return entry points | `internal/core/shipment.go` | Same assertion, table-driven | M / medium / HA |
+| A28 | Preflight shipment recovery entry points: pending-operation and return-blocked journal recovery, and blocked-shipment normalization | `internal/core/shipment.go`, `internal/core/shipment_recovery.go` | One newer member: recovery writes nothing and keeps the journal | S / medium / HA |
 | A11 | Preflight adopt (including cross-reference owners) and bulk status | `internal/core/shipment_lifecycle.go`, `internal/core/artifact_references.go`, `internal/core/queue.go` | No half-applied ID rewrite | M / medium / HA |
 | A12 | Preflight reconstitute and custody | `internal/core/shipment_reconstitute_exec.go`, `internal/core/custody_exec.go` | Same assertion | S / medium / HA |
 | A13 | Recovery comparisons normalize 0 and 1 (S8) | `internal/core/shipment_recovery.go` | Unstamped journal pre-image recovers after stamped writes | S / medium / HA |
@@ -217,10 +219,10 @@ docs/cli-reference`.
 | A26 | Gate the remaining unlocked writers: gate and `lockArtifactMutations` (lifecycle global, then artifact lock) in `core.RelocateArtifactFile` (covers CLI move, import migration and MCP move), MCP delete through `core.DeleteArtifact`, lifecycle global lock and gate on queue-layout migration and rollback renames | `internal/core/relocate.go`, `internal/mcp/tools.go`, `internal/core/migrate_queue.go` | Table: each is refused on a changed requirement with files unchanged and waits while the lifecycle global lock is held; no MCP handler removes an artifact file directly | S / medium / HA |
 
 R1 dependencies: A02 after A01; A03 and A04 after A02; A05, A06, A07 after A03; A08 after
-A03 and A04; A09 after A08; A10, A11, A12 after A09; A13 after A04; A14, A15 after A02;
+A03 and A04; A09 after A08; A10, A11, A12, A27, A28 after A09; A13 after A04; A14, A15 after A02;
 A16 after A15; A17 after A03; A18 after A17; A19 after A01; A20 after A17 and A19; A21
 after A20 and A08; A22 after A20; A24 after A07; A25 after A21; A26 after A25; A23 after
-A05, A06, A10, A11, A12, A13, A24, A25 and A26.
+A05, A06, A10, A11, A12, A13, A24, A25, A26, A27 and A28.
 
 ### R2: contract commands, verifier, schema files and docs
 
@@ -421,7 +423,7 @@ fixes and line-ending renormalization.
 | --- | --- | --- |
 | INV1 | Reads, `show`, `verify` and sync never rewrite an artifact because of schema logic | A01, B05 |
 | INV2 | No binary rewrites a record whose stamp it does not support, or lowers a stamp outside rollback | A08, A23 |
-| INV3 | A refused operation leaves files byte-identical, with no journal or audit event | A08 to A12 |
+| INV3 | A refused operation leaves files byte-identical, with no journal or audit event | A08 to A12, A27, A28 |
 | INV4 | Typed mutations append the audit event before the write and write nothing if it fails | C10 |
 | INV5 | Migration does not rewrite archived records; legacy stamping adds exactly one line | D08, D11 |
 | INV6 | The journal is written before the barrier and removed after it; the barrier precedes the first field move and outlives the last | D05, D08, D10, D15 |
@@ -494,6 +496,14 @@ These edits were not re-reviewed by the plan-review personas.
   missing field. The writers now append a second `field_write_confirmed` event (new units
   C21 and C22, INV10), and only a confirmed value can fail `verify`. V3 in the requirements
   document was reworded to match
+* Last review round (operator decision 2026-12-25T01:20Z). A09 and A10 named entry points in
+  files they did not list: claim and ship are in `shipment_lifecycle.go`; add, block,
+  unblock, return and journal recovery are in `shipment.go`; reorder is in
+  `shipment_manifest.go`. A09 lists the missing file, A10 now covers remove, move, reorder
+  and dispose, and new units A27 and A28 cover the rest
+* Six other review findings are accepted by the operator as residual risk and are not fixed
+  here: stash `3B97C4C5` for `226-S` and `ABCB4C23` for `227-S`. Each hold is lifted only
+  after its entry is resolved by amending this plan and the tasks
 
 ## Plan Review
 
