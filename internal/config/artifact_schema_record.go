@@ -90,54 +90,55 @@ func ReadWorkspaceSchemaRequirementLenient(workspacePath string) (ArtifactSchema
 	return record, nil
 }
 
-func readWorkspaceArtifactSchemaRecord(workspacePath string) ([]byte, bool, error) {
-	root, err := os.OpenRoot(workspacePath)
-	if err != nil {
-		return nil, false, fmt.Errorf("open workspace root for artifact schema requirement: %w", err)
-	}
-	defer func() {
-		// The pinned read-only root is released best-effort after all reads complete.
-		_ = root.Close()
-	}()
+type artifactSchemaRecordOpener func(workspacePath, name string) (*os.File, error)
 
-	info, err := root.Lstat(ArtifactSchemaRecordFilename)
+func readWorkspaceArtifactSchemaRecord(workspacePath string) ([]byte, bool, error) {
+	return readWorkspaceArtifactSchemaRecordUsingOpener(
+		workspacePath,
+		openWorkspaceArtifactSchemaRecord,
+	)
+}
+
+func readWorkspaceArtifactSchemaRecordUsingOpener(
+	workspacePath string,
+	open artifactSchemaRecordOpener,
+) (data []byte, found bool, resultErr error) {
+	file, err := open(workspacePath, ArtifactSchemaRecordFilename)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, false, nil
 		}
-		return nil, false, fmt.Errorf("inspect workspace artifact schema requirement: %w", err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf(
-			"workspace artifact schema requirement %q is redirected or not regular: %w",
-			ArtifactSchemaRecordFilename,
-			ErrWorkspaceSchemaUnsupported,
-		)
-	}
-
-	file, err := root.Open(ArtifactSchemaRecordFilename)
-	if err != nil {
 		return nil, false, fmt.Errorf("open workspace artifact schema requirement: %w", err)
 	}
 	defer func() {
-		// The read-only record handle is released after the content and identity checks.
-		_ = file.Close()
+		resultErr = errors.Join(resultErr, file.Close())
 	}()
 
 	openedInfo, err := file.Stat()
 	if err != nil {
 		return nil, false, fmt.Errorf("stat opened workspace artifact schema requirement: %w", err)
 	}
-	if !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+	if !openedInfo.Mode().IsRegular() {
 		return nil, false, fmt.Errorf(
-			"workspace artifact schema requirement %q changed or is no longer regular: %w",
+			"workspace artifact schema requirement %q is not regular: %w",
 			ArtifactSchemaRecordFilename,
 			ErrWorkspaceSchemaUnsupported,
 		)
 	}
-	data, err := io.ReadAll(file)
+	data, err = io.ReadAll(file)
 	if err != nil {
 		return nil, false, fmt.Errorf("read workspace artifact schema requirement: %w", err)
+	}
+	afterReadInfo, err := file.Stat()
+	if err != nil {
+		return nil, false, fmt.Errorf("re-stat opened workspace artifact schema requirement: %w", err)
+	}
+	if !afterReadInfo.Mode().IsRegular() || !os.SameFile(openedInfo, afterReadInfo) {
+		return nil, false, fmt.Errorf(
+			"workspace artifact schema requirement %q handle changed identity: %w",
+			ArtifactSchemaRecordFilename,
+			ErrWorkspaceSchemaUnsupported,
+		)
 	}
 	return data, true, nil
 }

@@ -60,6 +60,31 @@ func TestU223A17_WorkspaceSchemaRecordDeclarationShape(t *testing.T) {
 	}
 }
 
+func TestU223A17_RequirementOpenIsAtomicAndNoFollow(t *testing.T) {
+	t.Parallel()
+
+	workspace := t.TempDir()
+	recordPath := filepath.Join(workspace, ArtifactSchemaRecordFilename)
+	require.NoError(t, os.WriteFile(
+		recordPath,
+		[]byte("contract_format: \"1\"\nartifact_schema: 1\n"),
+		0o600,
+	))
+
+	_, found, err := readWorkspaceArtifactSchemaRecordUsingOpener(
+		workspace,
+		func(workspacePath, name string) (*os.File, error) {
+			require.Equal(t, ArtifactSchemaRecordFilename, name)
+			require.NoError(t, os.Rename(recordPath, recordPath+".replaced"))
+			require.NoError(t, os.Mkdir(recordPath, 0o700))
+			return openWorkspaceArtifactSchemaRecord(workspacePath, name)
+		},
+	)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrWorkspaceSchemaUnsupported)
+	assert.False(t, found)
+}
+
 func TestU223A17_RejectsRedirectedAndNonRegularRequirementRecords(t *testing.T) {
 	t.Parallel()
 
