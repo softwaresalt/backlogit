@@ -395,6 +395,9 @@ func setItemStatusAndMeta(ctx context.Context, database *sql.DB, ws *Workspace, 
 		return fmt.Errorf("%s: status changed from %q to %q since unarchive: %w",
 			itemID, expectedStatus, current, blerrors.ErrShipmentConflict)
 	}
+	if err := stampArtifactSchema(fm); err != nil {
+		return fmt.Errorf("reconcile item %s: %w", itemID, err)
+	}
 
 	fm["status"] = status
 	fm["updated_at"] = models.NowUTC()

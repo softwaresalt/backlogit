@@ -221,6 +221,9 @@ func ArchiveItem(ctx context.Context, database *sql.DB, ws *Workspace, itemID st
 		return nil, fmt.Errorf("archive %s: status changed concurrently (expected %q, found %q): %w",
 			itemID, *cfg.expectedStatus, oldStatus, blerrors.ErrShipmentConflict)
 	}
+	if err := stampArtifactSchema(fm); err != nil {
+		return nil, fmt.Errorf("archive %s: %w", itemID, err)
+	}
 	isTopLevel := cfg.topLevel == nil || *cfg.topLevel // default true
 
 	// path-keyed archive destination. Computed and checked here -- before the
@@ -499,6 +502,10 @@ func lockArchiveGovernance(
 		_ = artifactUnlock()
 		return ctx, nil, err
 	}
+	if err := validateArchiveArtifactSchemaScope(lockedCtx, ws, scopeIDs); err != nil {
+		_ = artifactUnlock()
+		return ctx, nil, err
+	}
 
 	releaseGlobal = false
 	releaseMembership = false
@@ -509,6 +516,47 @@ func lockArchiveGovernance(
 		itemLogUnlock()
 		return errors.Join(artifactErr, membershipUnlock(), globalUnlock())
 	}, nil
+}
+
+func validateArchiveArtifactSchemaScope(ctx context.Context, ws *Workspace, scopeIDs []string) error {
+	for _, itemID := range scopeIDs {
+		artifactPath, err := FindArtifactPath(ctx, ws, itemID)
+		if err != nil {
+			return fmt.Errorf("find archive schema preflight target %s: %w", itemID, err)
+		}
+		raw, err := os.ReadFile(artifactPath)
+		if err != nil {
+			return fmt.Errorf("read archive schema preflight target %s: %w", itemID, err)
+		}
+		frontmatter, _, err := models.ParseFrontmatter(string(raw))
+		if err != nil {
+			return fmt.Errorf("parse archive schema preflight target %s: %w", itemID, err)
+		}
+		if err := validateArtifactSchemaStamp(frontmatter); err != nil {
+			return fmt.Errorf("validate archive schema for %s: %w", itemID, err)
+		}
+	}
+	return nil
+}
+
+func validateArtifactSchemaStamp(frontmatter map[string]any) error {
+	replacement := make(map[string]any, len(frontmatter)+1)
+	for key, value := range frontmatter {
+		replacement[key] = value
+	}
+	replacement["artifact_schema"] = models.SupportedArtifactSchema
+	if err := models.ValidateArtifactSchemaRewrite(frontmatter, replacement); err != nil {
+		return fmt.Errorf("refuse artifact rewrite: %w", err)
+	}
+	return nil
+}
+
+func stampArtifactSchema(frontmatter map[string]any) error {
+	if err := validateArtifactSchemaStamp(frontmatter); err != nil {
+		return err
+	}
+	frontmatter["artifact_schema"] = models.SupportedArtifactSchema
+	return nil
 }
 
 // archiveCommitState is the archive provenance a committed ArchiveItem stamped
@@ -1269,6 +1317,9 @@ func unarchiveItem(ctx context.Context, database *sql.DB, ws *Workspace, itemID 
 			return fmt.Errorf("unarchive item %s: state changed since read (status=%q, archived_status=%q, expected archived_status=%q): %w",
 				itemID, currentStatus, currentArchivedStatus, *expectedArchivedStatus, blerrors.ErrShipmentConflict)
 		}
+	}
+	if err := stampArtifactSchema(fm); err != nil {
+		return fmt.Errorf("unarchive item %s: %w", itemID, err)
 	}
 
 	originalPath, _ := fm["archived_from"].(string)

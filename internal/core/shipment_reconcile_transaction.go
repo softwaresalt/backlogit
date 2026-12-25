@@ -154,6 +154,9 @@ func reconcileShipmentPhaseB(ctx context.Context, ws *Workspace, req ShipmentShi
 	if err != nil {
 		return result, err
 	}
+	if err := validateArtifactSchemaStamp(frontmatter); err != nil {
+		return result, fmt.Errorf("reconcile shipment to shipped: validate shipment %s artifact schema: %w", shipmentID, err)
+	}
 	// Identity/location gate only, unconditionally: safe to run before
 	// classification because reconcile never mutates the top-level `status`
 	// field. The legacy archived_status-value check is deferred past
@@ -359,6 +362,9 @@ func reconcileShipmentPhaseCAndD(ctx context.Context, ws *Workspace, req Shipmen
 	if err != nil {
 		return result, err
 	}
+	if err := validateArtifactSchemaStamp(frontmatter); err != nil {
+		return result, fmt.Errorf("reconcile shipment to shipped: validate shipment %s artifact schema: %w", shipmentID, err)
+	}
 	// Phase D is only ever reached via Phase B's Reconciled branch (both
 	// checks already passed there), so re-running the combined identity +
 	// legacy-value check here unconditionally is correctly scoped and kept
@@ -517,6 +523,9 @@ func shipmentReconcileBuildArchiveContent(shipmentID string, rawContent []byte, 
 	}
 	if frontmatter == nil {
 		frontmatter = map[string]any{}
+	}
+	if err := stampArtifactSchema(frontmatter); err != nil {
+		return nil, fmt.Errorf("validate shipment %s artifact schema before reconciliation write: %w", shipmentID, err)
 	}
 
 	customFields, _ := frontmatter["custom_fields"].(map[string]any)
