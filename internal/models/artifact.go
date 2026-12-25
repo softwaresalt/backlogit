@@ -1,6 +1,8 @@
 package models
 
 import (
+	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/go-playground/validator/v10"
@@ -80,6 +82,72 @@ type Artifact struct {
 	UpdatedAt      time.Time      `json:"updated_at" yaml:"updated_at"`
 	Level          int            `json:"level,omitempty" yaml:"level,omitempty"`
 	HierarchyPath  string         `json:"hierarchy_path,omitempty" yaml:"hierarchy_path,omitempty"`
+}
+
+// ArtifactSchemaJSON returns the canonical JSON representation of an
+// artifact's schema stamp and its read-only diagnostics.
+func (a *Artifact) ArtifactSchemaJSON() map[string]any {
+	if a == nil {
+		return nil
+	}
+	return artifactSchemaJSON(a.ArtifactSchema, a.ArtifactSchemaError, a.ArtifactSchemaUnsupported)
+}
+
+// ArtifactSchemaJSONFromFrontmatter returns the canonical schema projection
+// for a raw frontmatter map, including legacy unstamped records.
+func ArtifactSchemaJSONFromFrontmatter(frontmatter map[string]any) map[string]any {
+	raw, ok := frontmatter["artifact_schema"]
+	if !ok {
+		return artifactSchemaJSON(SupportedArtifactSchema, "", false)
+	}
+	schema, err := parseArtifactSchema(raw)
+	if err != nil {
+		return artifactSchemaJSON(0, err.Error(), false)
+	}
+	return artifactSchemaJSON(schema, "", schema > supportedArtifactSchema)
+}
+
+func artifactSchemaJSON(schema int, schemaError string, unsupported bool) map[string]any {
+	projection := make(map[string]any, 3)
+	if schema > 0 {
+		projection["artifact_schema"] = schema
+	} else if schemaError == "" {
+		projection["artifact_schema"] = SupportedArtifactSchema
+	}
+	if schemaError != "" {
+		projection["artifact_schema_error"] = schemaError
+	}
+	if unsupported || schema > supportedArtifactSchema {
+		projection["artifact_schema_unsupported"] = true
+	}
+	return projection
+}
+
+// MarshalJSON applies the canonical schema projection to typed artifact JSON
+// read surfaces while preserving the regular Artifact field layout.
+func (a Artifact) MarshalJSON() ([]byte, error) {
+	type artifactJSON Artifact
+	raw, err := json.Marshal(artifactJSON(a))
+	if err != nil {
+		return nil, fmt.Errorf("marshal artifact: %w", err)
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("unmarshal artifact projection: %w", err)
+	}
+	delete(payload, "artifact_schema")
+	delete(payload, "artifact_schema_error")
+	delete(payload, "artifact_schema_unsupported")
+	for key, value := range a.ArtifactSchemaJSON() {
+		payload[key] = value
+	}
+
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal artifact projection: %w", err)
+	}
+	return data, nil
 }
 
 // Validate checks all struct tags and returns a descriptive error on failure.

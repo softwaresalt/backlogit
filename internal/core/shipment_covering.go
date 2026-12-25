@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -34,6 +35,28 @@ type CoveringFeature struct {
 type ShipmentView struct {
 	*models.Artifact
 	CoveringFeature *CoveringFeature `json:"covering_feature,omitempty"`
+}
+
+// MarshalJSON preserves the flattened artifact response and adds the derived
+// covering feature when an embedded Artifact supplies the shared JSON schema
+// projection.
+func (v ShipmentView) MarshalJSON() ([]byte, error) {
+	raw, err := json.Marshal(v.Artifact)
+	if err != nil {
+		return nil, fmt.Errorf("marshal shipment artifact: %w", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("unmarshal shipment projection: %w", err)
+	}
+	if v.CoveringFeature != nil {
+		payload["covering_feature"] = v.CoveringFeature
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal shipment projection: %w", err)
+	}
+	return data, nil
 }
 
 // DeriveCoveringFeature resolves the root covering feature for a shipment from
