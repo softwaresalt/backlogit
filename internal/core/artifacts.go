@@ -148,6 +148,9 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	if err := rejectReservedSizingKeysOnCreate(o.Fields); err != nil {
 		return nil, err
 	}
+	if _, present := o.Fields["artifact_schema"]; present {
+		return nil, fmt.Errorf("create carrying reserved custom field %q: %w", "artifact_schema", blerrors.ErrValidation)
+	}
 	if _, present := o.Fields[custodyArtifactKey]; present {
 		return nil, fmt.Errorf("create artifact %q carrying %s must route through governed custody operations: %w",
 			title, custodyArtifactKey, ErrCustodyUngovernedMutation)
@@ -580,6 +583,11 @@ func UpdateArtifact(ctx context.Context, ws *Workspace, id string, updates map[s
 func updateArtifactUngated(ctx context.Context, ws *Workspace, id string, updates map[string]any) (*models.Artifact, error) {
 	if _, hasID := updates["id"]; hasID {
 		return nil, fmt.Errorf("field %q is immutable and cannot be changed", "id")
+	}
+	if fields, ok := updates["custom_fields"].(map[string]any); ok {
+		if _, present := fields["artifact_schema"]; present {
+			return nil, fmt.Errorf("update carrying reserved custom field %q: %w", "artifact_schema", blerrors.ErrValidation)
+		}
 	}
 
 	lockedLifecycleCtx, globalUnlock, globalLockErr := lockShipmentLifecycleGlobal(ctx, ws)

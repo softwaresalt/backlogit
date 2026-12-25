@@ -99,6 +99,9 @@ func ValidateSectionName(name string) error {
 	if name == "" {
 		return fmt.Errorf("section name must not be empty")
 	}
+	if name == "artifact_schema" {
+		return fmt.Errorf("section name %q is reserved for artifact metadata", name)
+	}
 	if strings.Contains(name, "--") {
 		return fmt.Errorf("section name %q must not contain \"--\"; it is invalid inside an HTML comment marker", name)
 	}
