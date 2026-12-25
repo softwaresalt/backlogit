@@ -426,7 +426,12 @@ func lockArchiveGovernance(
 	itemID string,
 	cascade bool,
 ) (context.Context, func() error, error) {
-	lockedCtx, globalUnlock, err := lockShipmentLifecycleGlobal(ctx, ws)
+	// Archive owns the pending-recovery placement: acquire the raw global lock
+	// without the wrapper's automatic recovery barrier, validate the archive
+	// scope, then run recovery explicitly. The schema check is repeated below
+	// after the artifact locks are held so a concurrent replacement is still
+	// refused.
+	lockedCtx, globalUnlock, err := lockShipmentLifecycleGlobalRaw(ctx, ws, shipmentLifecycleLockCaller())
 	if err != nil {
 		return ctx, nil, fmt.Errorf("lock shipment lifecycle: %w", err)
 	}
@@ -436,6 +441,17 @@ func lockArchiveGovernance(
 			_ = globalUnlock()
 		}
 	}()
+
+	preflightScopeIDs := []string{itemID}
+	if cascade {
+		preflightScopeIDs = append(preflightScopeIDs,
+			collectDescendants(lockedCtx, database, itemID, make(map[string]bool), 0, maxCascadeDepth(ws))...)
+	}
+	preflightScopeIDs = uniqueNonEmptyStrings(preflightScopeIDs)
+	if err := validateArchiveArtifactSchemaScope(lockedCtx, ws, preflightScopeIDs); err != nil {
+		return ctx, nil, err
+	}
+
 	if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
 		return ctx, nil, fmt.Errorf("recover pending shipment operations before archive %s: %w", itemID, err)
 	}

@@ -173,6 +173,10 @@ func reconcileArchivedItem(
 		wrErr := fmt.Errorf("parse artifact %s: %w", itemID, err)
 		return ReconciliationItemResult{ID: itemID, Outcome: ReconciliationPartial, Error: wrErr.Error()}, wrErr
 	}
+	if err := validateArtifactSchemaStamp(fm); err != nil {
+		wrErr := fmt.Errorf("reconcile item %s artifact schema: %w", itemID, err)
+		return ReconciliationItemResult{ID: itemID, Outcome: ReconciliationPartial, Error: wrErr.Error()}, wrErr
+	}
 
 	// Step 4: Validate that the item is actually archived (status == "archived"
 	// AND archived_status is present). A queued or active file with stale

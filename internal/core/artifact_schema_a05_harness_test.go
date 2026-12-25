@@ -2,8 +2,10 @@ package core_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +14,7 @@ import (
 	"github.com/softwaresalt/backlogit/internal/config"
 	"github.com/softwaresalt/backlogit/internal/core"
 	"github.com/softwaresalt/backlogit/internal/db"
+	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/models"
 )
 
@@ -79,6 +82,99 @@ func TestU223A05_ArchiveUnarchiveAndReconcileStamp(t *testing.T) {
 	}
 }
 
+func TestU223A05_ArchiveSchemaPreflightPrecedesShipmentRecovery(t *testing.T) {
+	ws := newArtifactSchemaWriterWorkspace(t, "223.005-T", "done")
+	shipment, err := core.CreateShipment(t.Context(), ws, "recovery journal", nil)
+	require.NoError(t, err)
+	_, err = core.ClaimShipment(t.Context(), ws, shipment.ID)
+	require.NoError(t, err)
+	_, err = core.BlockShipment(t.Context(), ws, shipment.ID, core.BlockOptions{
+		Reason: "leave recoverable evidence",
+	})
+	require.NoError(t, err)
+
+	opsRoot := filepath.Join(core.WorkspaceStorageRoot(ws.RootPath), "ops")
+	journals, err := filepath.Glob(filepath.Join(opsRoot, "shipment-operation-*.json"))
+	require.NoError(t, err)
+	require.Len(t, journals, 1)
+	var journal map[string]any
+	rawJournal, err := os.ReadFile(journals[0])
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(rawJournal, &journal))
+	journal["phase"] = "intent"
+	rewound, err := json.Marshal(journal)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(journals[0], rewound, 0o644))
+
+	artifactPath := filepath.Join(core.WorkspaceStorageRoot(ws.RootPath), "queue", "223.005-T.md")
+	replaceA05ArtifactSchema(t, artifactPath, 2)
+	before := snapshotA05DurableState(t, ws, artifactPath)
+
+	_, err = core.ArchiveItem(t.Context(), ws.DB, ws, "223.005-T")
+	require.ErrorIs(t, err, blerrors.ErrArtifactSchemaUnsupported)
+	after := snapshotA05DurableState(t, ws, artifactPath)
+	assert.Equal(t, before, after, "schema refusal must preserve artifact bytes, recovery journal, and audit logs")
+}
+
+func TestU223A05_ReconcileNoOpValidatesArtifactSchema(t *testing.T) {
+	tests := []struct {
+		name           string
+		schema         any
+		targetStatus   string
+		idempotencyKey string
+		wantErr        error
+	}{
+		{
+			name:         "already target rejects newer stamp",
+			schema:       2,
+			targetStatus: "done",
+			wantErr:      blerrors.ErrArtifactSchemaUnsupported,
+		},
+		{
+			name:           "idempotency rejects invalid stamp",
+			schema:         "invalid",
+			targetStatus:   "accepted",
+			idempotencyKey: "same-key",
+			wantErr:        blerrors.ErrArtifactSchemaInvalid,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ws := newArtifactSchemaWriterWorkspace(t, "223.005-T", "done")
+			_, err := core.ArchiveItem(t.Context(), ws.DB, ws, "223.005-T")
+			require.NoError(t, err)
+			artifactPath := filepath.Join(core.WorkspaceStorageRoot(ws.RootPath), "archive", "223.005-T.md")
+			replaceA05ArtifactSchema(t, artifactPath, 1)
+
+			raw, err := os.ReadFile(artifactPath)
+			require.NoError(t, err)
+			fm, body, err := models.ParseFrontmatter(string(raw))
+			require.NoError(t, err)
+			fm["artifact_schema"] = tt.schema
+			customFields, _ := fm["custom_fields"].(map[string]any)
+			if customFields == nil {
+				customFields = map[string]any{}
+			}
+			customFields["reconciliation_idempotency_key"] = tt.idempotencyKey
+			fm["custom_fields"] = customFields
+			require.NoError(t, os.WriteFile(artifactPath, []byte(models.SerializeFrontmatter(fm, body)), 0o644))
+			before := snapshotA05DurableState(t, ws, artifactPath)
+
+			_, err = core.ReconcileArchivedLifecycle(t.Context(), ws.DB, ws, core.ReconciliationRequest{
+				ItemIDs:        []string{"223.005-T"},
+				TargetStatus:   tt.targetStatus,
+				Reason:         "no-op refusal harness",
+				Actor:          "test",
+				IdempotencyKey: tt.idempotencyKey,
+			})
+			require.ErrorIs(t, err, tt.wantErr)
+			after := snapshotA05DurableState(t, ws, artifactPath)
+			assert.Equal(t, before, after, "schema refusal must preserve artifact bytes, journals, and audit logs")
+		})
+	}
+}
+
 func newArtifactSchemaWriterWorkspace(t *testing.T, id, status string) *core.Workspace {
 	t.Helper()
 	root := t.TempDir()
@@ -110,4 +206,51 @@ func assertArtifactSchemaOne(t *testing.T, path string) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, frontmatter["artifact_schema"])
 	assert.Contains(t, string(raw), "\nbody")
+}
+
+func replaceA05ArtifactSchema(t *testing.T, path string, schema any) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	frontmatter, body, err := models.ParseFrontmatter(string(raw))
+	require.NoError(t, err)
+	frontmatter["artifact_schema"] = schema
+	require.NoError(t, os.WriteFile(path, []byte(models.SerializeFrontmatter(frontmatter, body)), 0o644))
+}
+
+func snapshotA05DurableState(t *testing.T, ws *core.Workspace, artifactPath string) map[string]string {
+	t.Helper()
+	state := map[string]string{}
+	paths := []string{
+		artifactPath,
+		filepath.Join(core.WorkspaceStorageRoot(ws.RootPath), "ops"),
+		core.WorkspaceLogsRoot(ws.RootPath),
+	}
+	for _, path := range paths {
+		err := filepath.WalkDir(path, func(current string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				if os.IsNotExist(walkErr) {
+					return nil
+				}
+				return walkErr
+			}
+			if entry.IsDir() || strings.Contains(filepath.Base(current), ".lock") {
+				return nil
+			}
+			data, err := os.ReadFile(current)
+			if err != nil {
+				return err
+			}
+			relative, err := filepath.Rel(ws.RootPath, current)
+			if err != nil {
+				return err
+			}
+			state[relative] = string(data)
+			return nil
+		})
+		if err != nil && !os.IsNotExist(err) {
+			require.NoError(t, err)
+		}
+	}
+	return state
 }
