@@ -57,3 +57,15 @@ required by the governed protocol.
 * The dirty-tree full-suite attempt failed on unrelated protected WIP in
   `.github` and `.gsd`; the A01 clean export attempt exceeded the 30-minute
   command window before completion. Clean-checkout CI remains authoritative.
+
+### Wave 3
+
+* `223.003-T` completed at
+  `6a6398be7f1ecf4f61a043e3b8ad92a668d52f05`; review `READY`.
+* `223.004-T` completed at
+  `cea4d325`; review P1 was fixed in `605f35b1`; final review `READY`.
+* `223.014-T` completed at
+  `178fb4dc`; review P2 was fixed in `50a813d2`; final review `READY`.
+* `223.015-T` completed at `e19b0f6d`; review `READY`.
+* Each wave-3 task passed its scoped test, compile, vet, format, and pinned
+  lint gates.
