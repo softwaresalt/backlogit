@@ -69,3 +69,16 @@ required by the governed protocol.
 * `223.015-T` completed at `e19b0f6d`; review `READY`.
 * Each wave-3 task passed its scoped test, compile, vet, format, and pinned
   lint gates.
+
+### Wave 4
+
+* `223.005-T` completed through review fix `922b5101`; final review `READY`.
+* `223.006-T` completed through review fix `02a06b30`; final review `READY`.
+* `223.007-T` completed through final review-fix `e5eff314`; final review
+  `READY`.
+* `223.008-T` completed through review fix `da2ed62b`; final review `READY`.
+* `223.013-T` completed through final review-fix `1489fb48`; final review
+  `READY`.
+* `223.016-T` completed at `4fddd363`; review `READY`.
+* `223.017-T` completed at `165a1cbb`; review `READY_WITH_FOLLOWUPS`, P3 only:
+  run the Unix no-follow runtime path on a Unix host.
