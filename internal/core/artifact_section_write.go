@@ -9,6 +9,7 @@ import (
 
 	"github.com/softwaresalt/backlogit/internal/atomicfile"
 	"github.com/softwaresalt/backlogit/internal/db"
+	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/mdfront"
 	"github.com/softwaresalt/backlogit/internal/models"
 	"github.com/softwaresalt/backlogit/internal/parser"
@@ -129,6 +130,7 @@ func rollbackArtifactSectionWrite(ws *Workspace, path string, raw []byte, cause 
 		return cause
 	}
 	return errors.Join(
+		blerrors.ErrWriteIndeterminate,
 		cause,
 		fmt.Errorf("restore artifact after section write failure: %w", rollbackErr),
 	)

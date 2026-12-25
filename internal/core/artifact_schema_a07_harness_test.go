@@ -1,6 +1,8 @@
 package core
 
 import (
+	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,7 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/softwaresalt/backlogit/internal/atomicfile"
 	"github.com/softwaresalt/backlogit/internal/db"
+	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/mdfront"
 )
 
@@ -96,6 +100,48 @@ func TestU223A07_SectionRewriteRollbackAndTimestamp(t *testing.T) {
 		assert.True(t, rewritten.UpdatedAt.Equal(indexed.UpdatedAt),
 			"index must use the same timestamp as the returned and encoded artifact")
 	})
+}
+
+func TestU223A07_SectionRewriteRestorationFailureClassification(t *testing.T) {
+	ordinaryRollbackCause := errors.New("ordinary rollback failure")
+	tests := []struct {
+		name        string
+		rollbackErr error
+	}{
+		{
+			name:        "not applied rollback error",
+			rollbackErr: fmt.Errorf("injected rollback: %w", blerrors.ErrWriteNotApplied),
+		},
+		{
+			name:        "indeterminate rollback error",
+			rollbackErr: fmt.Errorf("injected rollback: %w", blerrors.ErrWriteIndeterminate),
+		},
+		{
+			name:        "ordinary rollback error",
+			rollbackErr: ordinaryRollbackCause,
+		},
+	}
+
+	originalWriteFn := artifactSectionWriteFn
+	t.Cleanup(func() {
+		artifactSectionWriteFn = originalWriteFn
+	})
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			originalCause := errors.New("original post-write failure")
+			artifactSectionWriteFn = func(string, []byte, atomicfile.Options) error {
+				return tt.rollbackErr
+			}
+
+			err := rollbackArtifactSectionWrite(&Workspace{}, "artifact.md", []byte("original"), originalCause)
+
+			require.Error(t, err)
+			assert.ErrorIs(t, err, blerrors.ErrWriteIndeterminate)
+			assert.ErrorIs(t, err, originalCause)
+			assert.ErrorIs(t, err, tt.rollbackErr)
+		})
+	}
 }
 
 func atomicSectionTempFiles(t *testing.T, dir string) []string {
