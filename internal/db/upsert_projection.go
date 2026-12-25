@@ -23,25 +23,27 @@ type projectedCustomField struct {
 }
 
 var baseItemColumnNames = map[string]struct{}{
-	"id":             {},
-	"title":          {},
-	"status":         {},
-	"artifact_type":  {},
-	"parent_id":      {},
-	"sprint":         {},
-	"priority":       {},
-	"description":    {},
-	"custom_fields":  {},
-	"created_at":     {},
-	"updated_at":     {},
-	"assigned_to":    {},
-	"owner":          {},
-	"labels":         {},
-	"dependencies":   {},
-	"references":     {},
-	"commit":         {},
-	"level":          {},
-	"hierarchy_path": {},
+	"id":                    {},
+	"title":                 {},
+	"status":                {},
+	"artifact_type":         {},
+	"artifact_schema":       {},
+	"artifact_schema_error": {},
+	"parent_id":             {},
+	"sprint":                {},
+	"priority":              {},
+	"description":           {},
+	"custom_fields":         {},
+	"created_at":            {},
+	"updated_at":            {},
+	"assigned_to":           {},
+	"owner":                 {},
+	"labels":                {},
+	"dependencies":          {},
+	"references":            {},
+	"commit":                {},
+	"level":                 {},
+	"hierarchy_path":        {},
 }
 
 func buildUpsertItemStatement(
@@ -56,6 +58,8 @@ func buildUpsertItemStatement(
 		"title",
 		"status",
 		"artifact_type",
+		"artifact_schema",
+		"artifact_schema_error",
 		"parent_id",
 		"sprint",
 		"priority",
@@ -72,11 +76,20 @@ func buildUpsertItemStatement(
 		"level",
 		"hierarchy_path",
 	}
+	artifactSchema := artifact.ArtifactSchema
+	artifactSchemaError := nullString(artifact.ArtifactSchemaError)
+	if artifact.ArtifactSchemaError != "" {
+		artifactSchema = 0
+	} else if artifactSchema == 0 {
+		artifactSchema = models.SupportedArtifactSchema
+	}
 	args := []any{
 		artifact.ID,
 		artifact.Title,
 		string(artifact.Status),
 		artifact.ArtifactType,
+		nullInt64(artifactSchema),
+		artifactSchemaError,
 		nullString(artifact.ParentID),
 		nullString(artifact.Sprint),
 		nullString(artifact.Priority),

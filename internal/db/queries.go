@@ -30,7 +30,7 @@ type QueryFilters struct {
 	Offset                   int  // number of results to skip for pagination
 }
 
-const selectCols = `id, title, status, artifact_type, parent_id, sprint, priority, description, custom_fields, created_at, updated_at, assigned_to, owner, labels, dependencies, "references", "commit", level, hierarchy_path`
+const selectCols = `id, title, status, artifact_type, artifact_schema, artifact_schema_error, parent_id, sprint, priority, description, custom_fields, created_at, updated_at, assigned_to, owner, labels, dependencies, "references", "commit", level, hierarchy_path`
 
 // rowScanner abstracts *sql.Row and *sql.Rows for the shared scan helper.
 type rowScanner interface {
@@ -43,11 +43,14 @@ func scanArtifactRow(row rowScanner) (*models.Artifact, error) {
 	var status, createdAt, updatedAt string
 	var parentID, sprint, priority, description, customFields sql.NullString
 	var assignedTo, owner, labels, dependencies, references, commit sql.NullString
+	var artifactSchema sql.NullInt64
+	var artifactSchemaError sql.NullString
 	var level sql.NullInt64
 	var hierarchyPath sql.NullString
 
 	if err := row.Scan(
 		&a.ID, &a.Title, &status, &a.ArtifactType,
+		&artifactSchema, &artifactSchemaError,
 		&parentID, &sprint, &priority, &description,
 		&customFields, &createdAt, &updatedAt,
 		&assignedTo, &owner, &labels, &dependencies, &references, &commit,
@@ -57,6 +60,13 @@ func scanArtifactRow(row rowScanner) (*models.Artifact, error) {
 	}
 
 	a.Status = models.ArtifactStatus(status)
+	if artifactSchema.Valid {
+		a.ArtifactSchema = int(artifactSchema.Int64)
+		a.ArtifactSchemaUnsupported = a.ArtifactSchema > models.SupportedArtifactSchema
+	}
+	if artifactSchemaError.Valid {
+		a.ArtifactSchemaError = artifactSchemaError.String
+	}
 	if parentID.Valid {
 		a.ParentID = parentID.String
 	}

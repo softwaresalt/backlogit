@@ -308,6 +308,8 @@ func EnsureSchema(db *sql.DB) (err error) {
 			title        TEXT NOT NULL,
 			status       TEXT NOT NULL,
 			artifact_type TEXT NOT NULL,
+			artifact_schema INTEGER DEFAULT 1,
+			artifact_schema_error TEXT,
 			parent_id    TEXT,
 			sprint       TEXT,
 			priority     TEXT,
@@ -498,6 +500,8 @@ func EnsureSchema(db *sql.DB) (err error) {
 	migrations := []string{
 		`ALTER TABLE items ADD COLUMN level INTEGER`,
 		`ALTER TABLE items ADD COLUMN hierarchy_path TEXT`,
+		`ALTER TABLE items ADD COLUMN artifact_schema INTEGER DEFAULT 1`,
+		`ALTER TABLE items ADD COLUMN artifact_schema_error TEXT`,
 		`ALTER TABLE stash_entries ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'`,
 		`ALTER TABLE stash_entries ADD COLUMN deliberation_id TEXT`,
 	}
