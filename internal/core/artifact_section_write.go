@@ -14,6 +14,10 @@ import (
 	"github.com/softwaresalt/backlogit/internal/parser"
 )
 
+// artifactSectionWriteFn is the atomic-write seam for section rewrites and
+// their rollback. Tests may replace it to classify post-rename outcomes.
+var artifactSectionWriteFn = atomicfile.WriteFileAtomicWithOptions
+
 // WriteArtifactSections replaces or appends named Markdown sections on an
 // artifact. The mutation is serialized by the stable artifact lock, refuses an
 // invalid or unsupported artifact schema before writing, stamps the supported
@@ -87,12 +91,13 @@ func WriteArtifactSections(
 		body += "\n\n<!-- BEGIN:" + name + " -->\n" + sections[name] + "\n<!-- END:" + name + " -->"
 	}
 	document.Body = []byte(body)
+	document.Frontmatter["updated_at"] = models.NowUTC()
 
 	encoded, err := document.Encode()
 	if err != nil {
 		return nil, fmt.Errorf("write artifact sections %s: encode artifact: %w", artifactID, err)
 	}
-	if err := atomicfile.WriteFileAtomicWithOptions(
+	if err := artifactSectionWriteFn(
 		ioPath,
 		encoded,
 		atomicfile.Options{DurableWrites: WorkspaceDurableWrites(ws)},
@@ -102,12 +107,29 @@ func WriteArtifactSections(
 
 	artifact, err := models.ArtifactFromFrontmatter(document.Frontmatter, body)
 	if err != nil {
-		return nil, fmt.Errorf("write artifact sections %s: reconstruct artifact: %w", artifactID, err)
+		writeErr := fmt.Errorf("write artifact sections %s: reconstruct artifact: %w", artifactID, err)
+		return nil, rollbackArtifactSectionWrite(ws, ioPath, raw, writeErr)
 	}
 	if ws.DB != nil {
 		if err := db.UpsertItem(ctx, ws.DB, artifact); err != nil {
-			return nil, fmt.Errorf("write artifact sections %s: upsert artifact: %w", artifactID, err)
+			writeErr := fmt.Errorf("write artifact sections %s: upsert artifact: %w", artifactID, err)
+			return nil, rollbackArtifactSectionWrite(ws, ioPath, raw, writeErr)
 		}
 	}
 	return artifact, nil
+}
+
+func rollbackArtifactSectionWrite(ws *Workspace, path string, raw []byte, cause error) error {
+	rollbackErr := artifactSectionWriteFn(
+		path,
+		raw,
+		atomicfile.Options{DurableWrites: WorkspaceDurableWrites(ws)},
+	)
+	if rollbackErr == nil {
+		return cause
+	}
+	return errors.Join(
+		cause,
+		fmt.Errorf("restore artifact after section write failure: %w", rollbackErr),
+	)
 }
