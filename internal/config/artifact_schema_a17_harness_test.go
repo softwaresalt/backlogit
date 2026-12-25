@@ -161,6 +161,10 @@ func TestU223A17_ContractFormatRequiresStringYAMLTag(t *testing.T) {
 			yaml: "contract_format: !!int \"1\"\nartifact_schema: 1\n",
 		},
 		{
+			name: "merge key with numeric contract format",
+			yaml: "<<: {contract_format: 1}\nartifact_schema: 1\n",
+		},
+		{
 			name: "duplicate field",
 			yaml: "contract_format: \"1\"\ncontract_format: \"1\"\nartifact_schema: 1\n",
 		},

@@ -211,6 +211,9 @@ func requireStringContractFormatNode(data []byte) error {
 	if len(document.Content) != 1 {
 		return nil
 	}
+	if err := rejectYAMLMergeKeys(&document); err != nil {
+		return err
+	}
 	mapping := document.Content[0]
 	if mapping.Kind != yaml.MappingNode {
 		return nil
@@ -227,6 +230,25 @@ func requireStringContractFormatNode(data []byte) error {
 			)
 		}
 		return nil
+	}
+	return nil
+}
+
+func rejectYAMLMergeKeys(node *yaml.Node) error {
+	if node.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if node.Content[i].Value == "<<" {
+				return fmt.Errorf(
+					"YAML merge key is not allowed in workspace artifact schema requirement: %w",
+					ErrWorkspaceSchemaUnsupported,
+				)
+			}
+		}
+	}
+	for _, child := range node.Content {
+		if err := rejectYAMLMergeKeys(child); err != nil {
+			return err
+		}
 	}
 	return nil
 }
