@@ -464,28 +464,6 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 	}
 
 	result := &BulkUpdateResult{}
-	preloaded := make(map[string]*models.Artifact, len(itemIDs))
-	missing := make(map[string]struct{}, len(itemIDs))
-	preflightIDs := make([]string, 0, len(itemIDs))
-	for _, id := range itemIDs {
-		if _, err := FindArtifactPath(ctx, ws, id); err != nil {
-			if errors.Is(err, blerrors.ErrNotFound) {
-				result.Failed = append(result.Failed, id)
-				missing[id] = struct{}{}
-				continue
-			}
-			return nil, fmt.Errorf("find bulk update schema preflight target %s: %w", id, err)
-		}
-		preflightIDs = append(preflightIDs, id)
-		artifact, err := findArtifact(ctx, ws, id)
-		if err != nil {
-			slog.WarnContext(ctx, "bulk update status: artifact not found, skipping",
-				"id", id, "error", err)
-			continue
-		}
-		preloaded[id] = artifact
-	}
-
 	// Preserve the persist pre-lock test seam's contract: it models a competing
 	// writer that commits before this aggregate acquires its own target locks.
 	// In production the seam is nil, so all operation writes still follow the
@@ -506,12 +484,34 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 	}()
 	ctx = lockedCtx
 
+	fresh := make(map[string]*models.Artifact, len(itemIDs))
+	preflightIDs := make([]string, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if _, err := FindArtifactPath(ctx, ws, id); err != nil {
+			if errors.Is(err, blerrors.ErrNotFound) {
+				result.Failed = append(result.Failed, id)
+				continue
+			}
+			return nil, fmt.Errorf("find bulk update schema preflight target %s: %w", id, err)
+		}
+		preflightIDs = append(preflightIDs, id)
+	}
 	if err := preflightArtifactSchemaScope(ctx, ws, preflightIDs); err != nil {
 		return nil, fmt.Errorf("preflight bulk update artifact schemas: %w", err)
 	}
+	for _, id := range preflightIDs {
+		artifact, err := findArtifact(ctx, ws, id)
+		if err != nil {
+			slog.WarnContext(ctx, "bulk update status: artifact not found after lock acquisition, skipping",
+				"id", id, "error", err)
+			result.Failed = append(result.Failed, id)
+			continue
+		}
+		fresh[id] = artifact
+	}
 
-	for _, id := range itemIDs {
-		artifact := preloaded[id]
+	for _, id := range preflightIDs {
+		artifact := fresh[id]
 		if artifact == nil {
 			continue
 		}
@@ -523,17 +523,13 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 			return result, nil
 		}
 	}
-	for _, id := range itemIDs {
-		artifact := preloaded[id]
+	for _, id := range preflightIDs {
+		artifact := fresh[id]
 		if artifact == nil {
-			if _, ok := missing[id]; ok {
-				continue
-			}
-			result.Failed = append(result.Failed, id)
 			continue
 		}
 		previousStatus := artifact.Status
-		preLockArchivedStatus := artifact.ArchivedStatus
+		lockedArchivedStatus := artifact.ArchivedStatus
 		artifact.Status = targetStatus
 		artifact.UpdatedAt = models.NowUTC()
 		if err := persistArtifactWithGuard(
@@ -541,7 +537,7 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 			ws,
 			artifact,
 			shouldRelocateOnStatusChange(previousStatus, artifact.Status),
-			guardArchivedStatusUnchangedSince(ws, id, preLockArchivedStatus),
+			guardArchivedStatusUnchangedSince(ws, id, lockedArchivedStatus),
 		); err != nil {
 			slog.WarnContext(ctx, "bulk update status: persist failed, skipping",
 				"id", id, "error", err)
