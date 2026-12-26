@@ -1,6 +1,9 @@
 package core
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // ReconstitutePlan describes a declarative redistribution of shipment members.
 type ReconstitutePlan struct {
@@ -94,6 +97,9 @@ func ReconstituteShipments(ctx context.Context, ws *Workspace, opts Reconstitute
 	if ws == nil {
 		return nil, reconstituteValidationError("workspace is nil")
 	}
+	preflight := func(ctx context.Context, itemIDs []string) error {
+		return preflightArtifactSchemaScope(ctx, ws, itemIDs)
+	}
 	if opts.DryRun {
 		if ws.DB == nil {
 			return nil, reconstituteValidationError("dry-run preview requires an index database")
@@ -105,10 +111,13 @@ func ReconstituteShipments(ctx context.Context, ws *Workspace, opts Reconstitute
 		if err != nil {
 			return nil, err
 		}
+		if err := preflight(ctx, st.affectedIDs()); err != nil {
+			return nil, fmt.Errorf("preflight reconstitute artifact schemas: %w", err)
+		}
 		return projectReconstitution(ctx, ws, st)
 	}
 	if ws.DB == nil {
 		return nil, reconstituteValidationError("live reconstitution requires an index database")
 	}
-	return executeReconstitution(ctx, ws, opts)
+	return executeReconstitution(ctx, ws, opts, preflight)
 }

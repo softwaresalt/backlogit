@@ -161,6 +161,9 @@ func OfferCustodyHandoff(ctx context.Context, ws *Workspace, opts CustodyOfferOp
 	}
 	var result CustodyMutationResult
 	mutate := func(lockedCtx context.Context) error {
+		if err := preflightArtifactSchemaScope(lockedCtx, ws, []string{opts.ShipmentID}); err != nil {
+			return fmt.Errorf("preflight custody offer artifact schemas: %w", err)
+		}
 		var err error
 		result, err = custodyOffer(lockedCtx, ws, opts)
 		return err
@@ -207,6 +210,9 @@ func AcceptCustodyHandoff(ctx context.Context, ws *Workspace, opts CustodyAccept
 	}
 	var result CustodyMutationResult
 	mutate := func(lockedCtx context.Context) error {
+		if err := preflightArtifactSchemaScope(lockedCtx, ws, []string{opts.ShipmentID}); err != nil {
+			return fmt.Errorf("preflight custody accept artifact schemas: %w", err)
+		}
 		var err error
 		result, err = custodyAccept(lockedCtx, ws, opts)
 		return err

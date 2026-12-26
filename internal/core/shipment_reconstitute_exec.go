@@ -315,7 +315,12 @@ func reconstituteSnapshotOwners(ctx context.Context, ws *Workspace, st *reconsti
 	return owners, nil
 }
 
-func executeReconstitution(ctx context.Context, ws *Workspace, opts ReconstituteOptions) (_ *ReconstituteShipmentResult, err error) {
+func executeReconstitution(
+	ctx context.Context,
+	ws *Workspace,
+	opts ReconstituteOptions,
+	preflight func(context.Context, []string) error,
+) (_ *ReconstituteShipmentResult, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -521,6 +526,9 @@ func executeReconstitution(ctx context.Context, ws *Workspace, opts Reconstitute
 	}
 	if st.digest != digest {
 		return nil, reconstituteValidationError("reconstitute plan changed during lock acquisition")
+	}
+	if err := preflight(ctx, owners); err != nil {
+		return nil, fmt.Errorf("preflight reconstitute artifact schemas under aggregate locks: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
