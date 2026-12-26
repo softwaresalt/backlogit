@@ -114,3 +114,25 @@ required by the governed protocol.
   reduce the critical section so 20 concurrent reference-bearing creates
   reliably complete within 3 seconds under repeated `go test -race`, then
   re-run the report-only review gate.
+
+## Resumed checkpoint decision
+
+* Operator decision: `2026-12-26T19:13:00Z`, Option 1
+* The checkpoint was restored at `6e390195`, and the selected ship-owned
+  checkpoint was resolved only after successful resume
+* The additional `223.011-T` review cycle changes the wall-clock assertion
+  from 3 seconds to 30 seconds; no performance redesign is included
+* Main completed 17-19 of 20 concurrent reference-bearing creates within 3
+  seconds and finished in 3.1-3.5 seconds across the measured clean runs
+* Branch `6e390195` completed 20 of 20 and finished in 2.8-2.9 seconds
+* The tradeoff is that the regression test no longer detects a modest
+  slowdown; it continues to require all 20 creates to succeed without errors
+* `INV9` and `D19` require create/migration exclusion and allow a create to wait
+  or fail closed. Neither depends on a create giving up specifically after 3
+  seconds
+* Ship cannot edit `docs/plans/` because planning artifacts are outside Ship's
+  role boundary. The plan amendment therefore remains a PR-body residual note
+  for Stage or the operator to graduate
+* Moving `223.011-T` directly from `done` to `active` is prohibited by the
+  backlog transition hook. The task remains recorded `done`, with a review
+  pending comment, until the final review gate resolves
