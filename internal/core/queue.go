@@ -462,21 +462,57 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 	if targetStatus == models.ArtifactStatus(ShipmentShipped) {
 		return nil, fmt.Errorf("bulk update to shipped is not supported for shipments; use the ShipShipment operation: %w", blerrors.ErrShipmentShippedRequiresEnvelope)
 	}
-	lockedCtx, globalUnlock, lockErr := lockShipmentLifecycleGlobal(ctx, ws)
+
+	result := &BulkUpdateResult{}
+	preloaded := make(map[string]*models.Artifact, len(itemIDs))
+	missing := make(map[string]struct{}, len(itemIDs))
+	preflightIDs := make([]string, 0, len(itemIDs))
+	for _, id := range itemIDs {
+		if _, err := FindArtifactPath(ctx, ws, id); err != nil {
+			if errors.Is(err, blerrors.ErrNotFound) {
+				result.Failed = append(result.Failed, id)
+				missing[id] = struct{}{}
+				continue
+			}
+			return nil, fmt.Errorf("find bulk update schema preflight target %s: %w", id, err)
+		}
+		preflightIDs = append(preflightIDs, id)
+		artifact, err := findArtifact(ctx, ws, id)
+		if err != nil {
+			slog.WarnContext(ctx, "bulk update status: artifact not found, skipping",
+				"id", id, "error", err)
+			continue
+		}
+		preloaded[id] = artifact
+	}
+
+	// Preserve the persist pre-lock test seam's contract: it models a competing
+	// writer that commits before this aggregate acquires its own target locks.
+	// In production the seam is nil, so all operation writes still follow the
+	// aggregate preflight and lock acquisition below.
+	if persistArtifactPreLockHook != nil {
+		for _, id := range itemIDs {
+			persistArtifactPreLockHook(id)
+		}
+	}
+	lockedCtx, releaseArtifactLocks, lockErr := lockArtifactMutations(ctx, ws, itemIDs)
 	if lockErr != nil {
-		return nil, fmt.Errorf("lock shipment lifecycle for bulk update: %w", lockErr)
+		return nil, fmt.Errorf("lock artifacts for bulk update: %w", lockErr)
 	}
 	defer func() {
-		if unlockErr := globalUnlock(); unlockErr != nil {
-			slog.WarnContext(ctx, "release shipment lifecycle lock after bulk update", "error", unlockErr)
+		if unlockErr := releaseArtifactLocks(); unlockErr != nil {
+			slog.WarnContext(ctx, "release artifact locks after bulk update", "error", unlockErr)
 		}
 	}()
 	ctx = lockedCtx
 
-	result := &BulkUpdateResult{}
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightIDs); err != nil {
+		return nil, fmt.Errorf("preflight bulk update artifact schemas: %w", err)
+	}
+
 	for _, id := range itemIDs {
-		artifact, err := findArtifact(ctx, ws, id)
-		if err != nil {
+		artifact := preloaded[id]
+		if artifact == nil {
 			continue
 		}
 		if artifact.ArtifactType == "shipment" &&
@@ -488,10 +524,11 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 		}
 	}
 	for _, id := range itemIDs {
-		artifact, err := findArtifact(ctx, ws, id)
-		if err != nil {
-			slog.WarnContext(ctx, "bulk update status: artifact not found, skipping",
-				"id", id, "error", err)
+		artifact := preloaded[id]
+		if artifact == nil {
+			if _, ok := missing[id]; ok {
+				continue
+			}
 			result.Failed = append(result.Failed, id)
 			continue
 		}

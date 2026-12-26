@@ -1252,12 +1252,38 @@ func adoptItem(ctx context.Context, ws *Workspace, itemID, newParentID string, o
 		defer func() { _ = unlockStash() }()
 		ctx = withStashLockHeld(ctx)
 	}
-	lockedCtx, releaseArtifactLocks, lockErr := lockArtifactMutations(ctx, ws, []string{itemID, newParentID})
+
+	// Hold the lifecycle barrier while discovering cross-reference owners so no
+	// writer can add a reference between the scan and acquisition of owner
+	// locks. The later apply pass runs with all of these locks still held.
+	lockedLifecycleCtx, releaseLifecycle, lockErr := lockShipmentLifecycleGlobal(ctx, ws)
 	if lockErr != nil {
-		return nil, fmt.Errorf("adopt item %s: acquire mutation lock: %w", itemID, lockErr)
+		return nil, fmt.Errorf("adopt item %s: acquire lifecycle lock: %w", itemID, lockErr)
+	}
+	defer func() { _ = releaseLifecycle() }()
+	ctx = lockedLifecycleCtx
+
+	lockIDs := []string{itemID, newParentID}
+	if !opts.KeepID {
+		candidates, scanErr := findCrossArtifactReferences(ctx, ws, itemID, "\x00")
+		if scanErr != nil {
+			return nil, fmt.Errorf("adopt item %s: discover cross-reference owners: %w", itemID, scanErr)
+		}
+		for _, candidate := range candidates {
+			lockIDs = append(lockIDs, candidate.artifact.ID)
+		}
+	}
+	lockIDs = uniqueNonEmptyStrings(lockIDs)
+	lockedCtx, releaseArtifactLocks, lockErr := lockArtifactMutations(ctx, ws, lockIDs)
+	if lockErr != nil {
+		return nil, fmt.Errorf("adopt item %s: acquire mutation locks: %w", itemID, lockErr)
 	}
 	defer func() { _ = releaseArtifactLocks() }()
 	ctx = lockedCtx
+
+	if err := preflightArtifactSchemaScope(ctx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight adopt item %s artifact schemas: %w", itemID, err)
+	}
 
 	if newParentID == "" {
 		return nil, fmt.Errorf("adopt item %s: new_parent_id is required", itemID)
@@ -1354,6 +1380,17 @@ func adoptItem(ctx context.Context, ws *Workspace, itemID, newParentID string, o
 
 	if newID != oldID && custodyEnvelopeNames(artifact, oldID) {
 		return nil, fmt.Errorf("adopt item %s: %w: a workflow custody envelope names %s, so adoption cannot change its ID", itemID, blerrors.ErrValidation, oldID)
+	}
+
+	// The replacement ID is an independent mutation target. Hold its artifact
+	// lock before reserving the sequence or touching either artifact file.
+	if newID != oldID && !artifactMutationLockHeld(ctx, newID) {
+		newIDCtx, releaseNewIDLock, newIDLockErr := lockArtifactMutations(ctx, ws, []string{newID})
+		if newIDLockErr != nil {
+			return nil, fmt.Errorf("adopt item %s: acquire new ID mutation lock %s: %w", itemID, newID, newIDLockErr)
+		}
+		defer func() { _ = releaseNewIDLock() }()
+		ctx = newIDCtx
 	}
 
 	// Reserve newID (and journal adoption pre-create state) while holding ONLY
