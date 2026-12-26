@@ -190,3 +190,8 @@ required by the governed protocol.
 * Final review: `READY`, P0/P1/P2/P3 = `0/0/0/0`
 * Five race-enabled concurrent-create repetitions passed with an explicit
   five-minute test timeout.
+
+### Wave 6 continued
+
+* `223.012-T` completed at
+  `67f61f6a53146ddf2df4cda5eb1fde1905b3b7e2`; review `READY`.
