@@ -1601,7 +1601,23 @@ func lockShipmentMembershipWithBoundedWait(
 	if !pathContained(realLocksDir, stableKey) {
 		return nil, fmt.Errorf("shipment ID %q resolves outside the shipment membership locks directory: %w", shipmentID, blerrors.ErrValidation)
 	}
-	return lockTaskFileWithHeartbeat(ctx, stableKey, boundedWait, defaultGateLockHeartbeat)
+	unlock, err = lockTaskFileWithHeartbeat(ctx, stableKey, boundedWait, defaultGateLockHeartbeat)
+	if err != nil {
+		return nil, err
+	}
+	_, lifecycleAlreadyHeld := ctx.Value(shipmentLifecycleGlobalLockContextKey{}).(struct{})
+	if shipmentID == shipmentLifecycleGlobalLockID && !lifecycleAlreadyHeld {
+		if gateErr := gateArtifactMutationWorkspaceRequirement(ws); gateErr != nil {
+			if unlockErr := unlock(); unlockErr != nil {
+				return nil, errors.Join(
+					gateErr,
+					fmt.Errorf("release shipment lifecycle lock after workspace requirement refusal: %w", unlockErr),
+				)
+			}
+			return nil, gateErr
+		}
+	}
+	return unlock, nil
 }
 
 // shipmentMembershipLocksDirName is the fixed, dotfile-prefixed subdirectory
