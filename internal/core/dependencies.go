@@ -26,6 +26,21 @@ func AddDependency(ctx context.Context, ws *Workspace, itemID, dependsOn, depTyp
 	if !blerrors.ValidDependencyType(depType) {
 		return fmt.Errorf("add dependency %s->%s: %w: %q", itemID, dependsOn, blerrors.ErrInvalidDependencyType, depType)
 	}
+	preLockArtifact, err := findArtifact(ctx, ws, itemID)
+	if err != nil {
+		return fmt.Errorf("load source artifact %s: %w", itemID, err)
+	}
+	preLockArchivedStatus := preLockArtifact.ArchivedStatus
+	if persistArtifactPreLockHook != nil {
+		persistArtifactPreLockHook(itemID)
+	}
+	lockedCtx, unlock, lockErr := lockArtifactMutations(ctx, ws, []string{itemID})
+	if lockErr != nil {
+		return fmt.Errorf("lock source artifact %s: %w", itemID, lockErr)
+	}
+	defer func() { _ = unlock() }()
+	ctx = lockedCtx
+
 	artifact, err := findArtifact(ctx, ws, itemID)
 	if err != nil {
 		return fmt.Errorf("load source artifact %s: %w", itemID, err)
@@ -42,14 +57,14 @@ func AddDependency(ctx context.Context, ws *Workspace, itemID, dependsOn, depTyp
 			}
 			// Edge exists with a different type: update frontmatter to match the new type.
 			artifact.Dependencies[i].Type = depType
-			return addDependencyWithEnvelope(ctx, ws, itemID, dependsOn, depType, dep.Type, artifact, originalArtifact,
+			return addDependencyWithEnvelope(ctx, ws, itemID, dependsOn, depType, dep.Type, artifact, originalArtifact, preLockArchivedStatus,
 				fmt.Sprintf("persist dep type update %s->%s to frontmatter", itemID, dependsOn))
 		}
 	}
 
 	artifact.Dependencies = append(artifact.Dependencies, models.DependencyEdge{ID: dependsOn, Type: depType})
 	// New edge: pass empty oldEdgeType so Compensate deletes on rollback.
-	return addDependencyWithEnvelope(ctx, ws, itemID, dependsOn, depType, "", artifact, originalArtifact,
+	return addDependencyWithEnvelope(ctx, ws, itemID, dependsOn, depType, "", artifact, originalArtifact, preLockArchivedStatus,
 		fmt.Sprintf("persist dependency %s->%s to frontmatter", itemID, dependsOn))
 }
 
@@ -67,6 +82,7 @@ func addDependencyWithEnvelope(
 	oldEdgeType string,
 	artifact *models.Artifact,
 	originalArtifact *models.Artifact,
+	expectedArchivedStatus string,
 	persistContext string,
 ) error {
 	err := MutationEnvelope(ctx, []MutationStep{
@@ -97,7 +113,7 @@ func addDependencyWithEnvelope(
 		{
 			Name: "frontmatter-update",
 			Apply: func(ctx context.Context) error {
-				if err := persistArtifactWithGuard(ctx, ws, artifact, false, guardArchivedStatusUnchangedSince(ws, itemID, originalArtifact.ArchivedStatus)); err != nil {
+				if err := persistArtifactWithGuard(ctx, ws, artifact, false, guardArchivedStatusUnchangedSince(ws, itemID, expectedArchivedStatus)); err != nil {
 					if blerrors.IsWriteIndeterminate(err) {
 						if upsertErr := db.UpsertItem(ctx, ws.DB, artifact); upsertErr != nil {
 							err = fmt.Errorf("%w; also items row upsert failed: %w", err, upsertErr)
@@ -130,16 +146,27 @@ func addDependencyWithEnvelope(
 // Both rollback branches, including the ErrWriteIndeterminate special case,
 // keep their current structure.
 func RemoveDependency(ctx context.Context, ws *Workspace, itemID, dependsOn string) error {
+	preLockArtifact, err := findArtifact(ctx, ws, itemID)
+	if err != nil {
+		return fmt.Errorf("load source artifact %s: %w", itemID, err)
+	}
+	preLockArchivedStatus := preLockArtifact.ArchivedStatus
+	if persistArtifactPreLockHook != nil {
+		persistArtifactPreLockHook(itemID)
+	}
+	lockedCtx, unlock, lockErr := lockArtifactMutations(ctx, ws, []string{itemID})
+	if lockErr != nil {
+		return fmt.Errorf("lock source artifact %s: %w", itemID, lockErr)
+	}
+	defer func() { _ = unlock() }()
+	ctx = lockedCtx
+
 	// Load the artifact first so we can read the dep_type from frontmatter for
 	// a potential rollback re-insert.
 	artifact, err := findArtifact(ctx, ws, itemID)
 	if err != nil {
 		return fmt.Errorf("load source artifact %s: %w", itemID, err)
 	}
-	// Captured BEFORE any lock is acquired, for the stale-snapshot guard
-	// below (167.019-T).
-	preLockArchivedStatus := artifact.ArchivedStatus
-
 	// Locate the edge in frontmatter to capture its type for rollback.
 	frontmatterType := "blocks"
 	edgeInFrontmatter := false

@@ -137,6 +137,16 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	if ws == nil || ws.Config == nil {
 		return nil, fmt.Errorf("workspace config is required")
 	}
+	lockedCtx, unlockLifecycle, lockErr := lockShipmentLifecycleGlobal(ctx, ws)
+	if lockErr != nil {
+		return nil, fmt.Errorf("create artifact %q: lock lifecycle global: %w", title, lockErr)
+	}
+	defer func() {
+		if err := unlockLifecycle(); err != nil {
+			slog.WarnContext(ctx, "release lifecycle lock after artifact create", "title", title, "error", err)
+		}
+	}()
+	ctx = lockedCtx
 	o := &createOptions{}
 	for _, opt := range opts {
 		opt(o)
@@ -1343,14 +1353,28 @@ func AddArtifactLink(ctx context.Context, ws *Workspace, sourceID, targetID, lin
 	if !valid {
 		return fmt.Errorf("%w: %q", blerrors.ErrInvalidLinkType, linkType)
 	}
+	preLockSource, err := findArtifact(ctx, ws, sourceID)
+	if err != nil {
+		return fmt.Errorf("find source artifact %s: %w", sourceID, err)
+	}
+	preLockArchivedStatus := preLockSource.ArchivedStatus
+
+	// Preserve the deterministic pre-lock mutation seam: production is nil,
+	// while stale-snapshot tests can commit a competing writer before B.
+	if persistArtifactPreLockHook != nil {
+		persistArtifactPreLockHook(sourceID)
+	}
+	lockedCtx, unlock, lockErr := lockArtifactMutations(ctx, ws, []string{sourceID})
+	if lockErr != nil {
+		return fmt.Errorf("lock source artifact %s: %w", sourceID, lockErr)
+	}
+	defer func() { _ = unlock() }()
+	ctx = lockedCtx
 
 	source, err := findArtifact(ctx, ws, sourceID)
 	if err != nil {
 		return fmt.Errorf("find source artifact %s: %w", sourceID, err)
 	}
-	// Captured BEFORE any lock is acquired, for the stale-snapshot guard
-	// below (167.019-T).
-	preLockArchivedStatus := source.ArchivedStatus
 	if _, err := loadArtifact(ctx, ws, targetID); err != nil {
 		return fmt.Errorf("load target artifact %s: %w", targetID, err)
 	}
@@ -1381,11 +1405,38 @@ func AddArtifactLink(ctx context.Context, ws *Workspace, sourceID, targetID, lin
 // Markdown is persisted before clearing its cache row so a failed write leaves both
 // representations unchanged and cannot resurrect an explicit removal.
 func RemoveArtifactLink(ctx context.Context, ws *Workspace, sourceID, targetID, linkType string) error {
+	preLockSource, err := findArtifact(ctx, ws, sourceID)
+	if err != nil {
+		return fmt.Errorf("find source artifact %s: %w", sourceID, err)
+	}
+	preLockArchivedStatus := preLockSource.ArchivedStatus
+	hasFrontmatterLink := false
+	for _, link := range preLockSource.Links {
+		if link.TargetID == targetID && link.LinkType == linkType {
+			hasFrontmatterLink = true
+			break
+		}
+	}
+	if !hasFrontmatterLink {
+		if err := db.RemoveLink(ctx, ws.DB, sourceID, targetID, linkType); err != nil {
+			return fmt.Errorf("remove database link %s→%s (%s): %w", sourceID, targetID, linkType, err)
+		}
+		return nil
+	}
+	if persistArtifactPreLockHook != nil {
+		persistArtifactPreLockHook(sourceID)
+	}
+	lockedCtx, unlock, lockErr := lockArtifactMutations(ctx, ws, []string{sourceID})
+	if lockErr != nil {
+		return fmt.Errorf("lock source artifact %s: %w", sourceID, lockErr)
+	}
+	defer func() { _ = unlock() }()
+	ctx = lockedCtx
+
 	source, err := findArtifact(ctx, ws, sourceID)
 	if err != nil {
 		return fmt.Errorf("find source artifact %s: %w", sourceID, err)
 	}
-	preLockArchivedStatus := source.ArchivedStatus
 	filtered := source.Links[:0]
 	removed := false
 	for _, link := range source.Links {

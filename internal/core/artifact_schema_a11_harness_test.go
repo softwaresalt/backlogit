@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,6 +84,109 @@ func TestU223A11_BulkStatusReloadsTargetsAfterLockScope(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, models.StatusBlocked, updated.Status)
 	})
+}
+
+func TestU223A11_AddArtifactLinkJoinsAdoptionLifecycleBarrier(t *testing.T) {
+	ws := setupShipmentWorkspace(t)
+	feature, err := CreateArtifact(t.Context(), ws, "link barrier feature", "feature")
+	require.NoError(t, err)
+	oldParent, err := CreateArtifact(t.Context(), ws, "link barrier old parent", "feature")
+	require.NoError(t, err)
+	newParent, err := CreateArtifact(t.Context(), ws, "link barrier new parent", "feature")
+	require.NoError(t, err)
+	task, err := CreateArtifact(t.Context(), ws, "link barrier task", "task", WithParent(oldParent.ID))
+	require.NoError(t, err)
+
+	persistEntered := make(chan struct{})
+	releasePersist := make(chan struct{})
+	addGlobalAcquired := make(chan struct{})
+	adoptAttempted := make(chan struct{})
+
+	previousBarrierHook := artifactMutationLockBarrierHook
+	var pauseOnce sync.Once
+	artifactMutationLockBarrierHook = func(id string) {
+		if id != feature.ID {
+			return
+		}
+		pauseOnce.Do(func() {
+			close(persistEntered)
+			<-releasePersist
+		})
+	}
+	t.Cleanup(func() {
+		artifactMutationLockBarrierHook = previousBarrierHook
+	})
+
+	addCtx := context.WithValue(t.Context(), shipmentLifecycleGlobalLockHookContextKey{}, func(phase string) {
+		if phase == "acquired" {
+			close(addGlobalAcquired)
+		}
+	})
+	addDone := make(chan error, 1)
+	go func() {
+		addDone <- AddArtifactLink(addCtx, ws, feature.ID, task.ID, "related_to")
+	}()
+	<-persistEntered
+
+	addHeldGlobal := false
+	select {
+	case <-addGlobalAcquired:
+		addHeldGlobal = true
+	default:
+	}
+
+	adoptCtx := context.WithValue(t.Context(), shipmentLifecycleGlobalLockHookContextKey{}, func(phase string) {
+		if phase == "attempt" {
+			select {
+			case <-adoptAttempted:
+			default:
+				close(adoptAttempted)
+			}
+		}
+	})
+	type adoptOutcome struct {
+		newID string
+		err   error
+	}
+	adoptDone := make(chan adoptOutcome, 1)
+	go func() {
+		result, adoptErr := AdoptItem(adoptCtx, ws, task.ID, newParent.ID)
+		outcome := adoptOutcome{err: adoptErr}
+		if result != nil {
+			outcome.newID = result.NewID
+		}
+		adoptDone <- outcome
+	}()
+	<-adoptAttempted
+
+	var adoptedID string
+	if !addHeldGlobal {
+		select {
+		case outcome := <-adoptDone:
+			require.NoError(t, outcome.err)
+			adoptedID = outcome.newID
+		case <-time.After(5 * time.Second):
+			t.Fatal("adoption did not complete while add-link was paused outside the lifecycle barrier")
+		}
+	}
+
+	close(releasePersist)
+	require.NoError(t, <-addDone)
+	if addHeldGlobal {
+		select {
+		case outcome := <-adoptDone:
+			require.NoError(t, outcome.err)
+			adoptedID = outcome.newID
+		case <-time.After(5 * time.Second):
+			t.Fatal("adoption did not complete after add-link released the lifecycle barrier")
+		}
+	}
+
+	rewrittenSource, err := findArtifact(t.Context(), ws, feature.ID)
+	require.NoError(t, err)
+	require.Len(t, rewrittenSource.Links, 1)
+	assert.Equal(t, adoptedID, rewrittenSource.Links[0].TargetID)
+	assert.NotEqual(t, task.ID, rewrittenSource.Links[0].TargetID)
 }
 
 func installPreLockMutationBarrier(t *testing.T, targetID string, mutate func()) {

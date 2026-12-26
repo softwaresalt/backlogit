@@ -216,6 +216,17 @@ func MigrateDBOnlyLinks(ctx context.Context, ws *Workspace) (_ *MigrateDBOnlyLin
 		result.DurationMS = time.Since(started).Milliseconds()
 	}()
 
+	lockedCtx, unlockLifecycle, lockErr := lockShipmentLifecycleGlobal(ctx, ws)
+	if lockErr != nil {
+		return nil, fmt.Errorf("migrate db-only links: lock lifecycle global: %w", lockErr)
+	}
+	defer func() {
+		if unlockErr := unlockLifecycle(); unlockErr != nil {
+			err = errors.Join(err, fmt.Errorf("migrate db-only links: release lifecycle lock: %w", unlockErr))
+		}
+	}()
+	ctx = lockedCtx
+
 	index, err := buildCanonicalArtifactIndex(ctx, ws)
 	if err != nil {
 		return nil, err
