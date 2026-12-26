@@ -1,10 +1,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/softwaresalt/backlogit/internal/models"
 	"github.com/softwaresalt/backlogit/internal/stash"
 	"gopkg.in/yaml.v3"
 )
@@ -477,14 +479,22 @@ func RenderDefaultBootstrapFiles() (top map[string][]byte, templates map[string]
 	if err != nil {
 		return nil, nil, fmt.Errorf("marshal migration defaults: %w", err)
 	}
+	artifactSchemaData, err := yaml.Marshal(ArtifactSchemaRecord{
+		ContractFormat: workspaceContractFormat,
+		ArtifactSchema: models.SupportedArtifactSchema,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("marshal artifact schema requirement: %w", err)
+	}
 
 	top = map[string][]byte{
-		"config.yaml":       cfgData,
-		"registry.yaml":     regData,
-		"header-def.yaml":   headerDefData,
-		stash.JSONLFileName: []byte(""),
-		"hooks.yaml":        hooksData,
-		"migration.yaml":    migData,
+		"config.yaml":                cfgData,
+		ArtifactSchemaRecordFilename: artifactSchemaData,
+		"registry.yaml":              regData,
+		"header-def.yaml":            headerDefData,
+		stash.JSONLFileName:          []byte(""),
+		"hooks.yaml":                 hooksData,
+		"migration.yaml":             migData,
 	}
 	rawTemplates := defaultTemplates()
 	templates = make(map[string][]byte, len(rawTemplates))
@@ -510,8 +520,14 @@ func WriteDefaults(workspacePath string) error {
 		return fmt.Errorf("marshal header-def: %w", err)
 	}
 
-	if err := writeFileIfNotExists(filepath.Join(workspacePath, "config.yaml"), cfgData); err != nil {
+	configCreated, err := writeFileIfNotExistsWithResult(filepath.Join(workspacePath, "config.yaml"), cfgData)
+	if err != nil {
 		return fmt.Errorf("write config.yaml: %w", err)
+	}
+	if configCreated {
+		if err := WriteArtifactSchemaRecord(workspacePath, models.SupportedArtifactSchema); err != nil {
+			return fmt.Errorf("write artifact schema requirement for new config: %w", err)
+		}
 	}
 	if err := writeFileIfNotExists(filepath.Join(workspacePath, "registry.yaml"), regData); err != nil {
 		return fmt.Errorf("write registry.yaml: %w", err)
@@ -600,8 +616,35 @@ func defaultHooksYAML() ([]byte, error) {
 
 // writeFileIfNotExists writes data to path only if the file does not already exist.
 func writeFileIfNotExists(path string, data []byte) error {
+	_, err := writeFileIfNotExistsWithResult(path, data)
+	return err
+}
+
+func writeFileIfNotExistsWithResult(path string, data []byte) (bool, error) {
 	if _, err := os.Stat(path); err == nil {
-		return nil // file already exists; skip
+		return false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, err
 	}
-	return os.WriteFile(path, data, 0o644)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = file.Close()
+		}
+	}()
+	if _, err := file.Write(data); err != nil {
+		return false, err
+	}
+	closed = true
+	if err := file.Close(); err != nil {
+		return false, err
+	}
+	return true, nil
 }

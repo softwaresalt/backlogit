@@ -315,22 +315,22 @@ func applyLogLevel(level string) {
 	slog.SetDefault(slog.New(h))
 }
 
-func writeBootstrapFileIfNotExistsInRoot(dstHandle *os.Root, dstDirAbs, relName string, data []byte) error {
+func writeBootstrapFileIfNotExistsInRoot(dstHandle *os.Root, dstDirAbs, relName string, data []byte) (bool, error) {
 	targetAbs := filepath.Join(dstDirAbs, relName)
 	info, statErr := dstHandle.Lstat(relName)
 	if statErr == nil {
 		isLink, linkErr := core.IsSymlinkOrReparsePoint(info, targetAbs)
 		if linkErr != nil || isLink || info.Mode()&os.ModeIrregular != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("bootstrap target %s is redirected or not a regular file: %w", targetAbs, corerrors.ErrValidation)
+			return false, fmt.Errorf("bootstrap target %s is redirected or not a regular file: %w", targetAbs, corerrors.ErrValidation)
 		}
-		return nil
+		return false, nil
 	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("inspect bootstrap target %s: %w", targetAbs, statErr)
+		return false, fmt.Errorf("inspect bootstrap target %s: %w", targetAbs, statErr)
 	}
 
 	f, err := dstHandle.OpenFile(relName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return fmt.Errorf("create bootstrap target %s: %w", targetAbs, err)
+		return false, fmt.Errorf("create bootstrap target %s: %w", targetAbs, err)
 	}
 	fClosed := false
 	defer func() {
@@ -340,31 +340,31 @@ func writeBootstrapFileIfNotExistsInRoot(dstHandle *os.Root, dstDirAbs, relName 
 	}()
 	openedStat, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("stat bootstrap target %s: %w", targetAbs, err)
+		return false, fmt.Errorf("stat bootstrap target %s: %w", targetAbs, err)
 	}
 	lstatStat, err := dstHandle.Lstat(relName)
 	if err != nil || !os.SameFile(openedStat, lstatStat) {
-		return fmt.Errorf("bootstrap target %s identity changed after open: %w", targetAbs, corerrors.ErrValidation)
+		return false, fmt.Errorf("bootstrap target %s identity changed after open: %w", targetAbs, corerrors.ErrValidation)
 	}
 	written := 0
 	for written < len(data) {
 		n, wErr := f.Write(data[written:])
 		if wErr != nil {
-			return fmt.Errorf("write bootstrap target %s: %w", targetAbs, wErr)
+			return false, fmt.Errorf("write bootstrap target %s: %w", targetAbs, wErr)
 		}
 		if n == 0 {
-			return fmt.Errorf("short write to bootstrap target %s: %w", targetAbs, io.ErrShortWrite)
+			return false, fmt.Errorf("short write to bootstrap target %s: %w", targetAbs, io.ErrShortWrite)
 		}
 		written += n
 	}
 	if err := f.Sync(); err != nil {
-		return fmt.Errorf("sync bootstrap target %s: %w", targetAbs, err)
+		return false, fmt.Errorf("sync bootstrap target %s: %w", targetAbs, err)
 	}
 	fClosed = true
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("close bootstrap target %s: %w", targetAbs, err)
+		return false, fmt.Errorf("close bootstrap target %s: %w", targetAbs, err)
 	}
-	return nil
+	return true, nil
 }
 
 func writeWorkspaceBootstrapDefaults(wsRoot, storageHandle *os.Root, cleanRoot, storageDirName string) error {
@@ -459,19 +459,33 @@ func writeWorkspaceBootstrapDefaults(wsRoot, storageHandle *os.Root, cleanRoot, 
 		return fmt.Errorf("render defaults: %w", err)
 	}
 
+	configCreated := false
 	for _, name := range []string{"config.yaml", "registry.yaml", "header-def.yaml", "stash.jsonl", "hooks.yaml", "migration.yaml"} {
 		data, ok := topDefaults[name]
 		if !ok {
 			return fmt.Errorf("missing rendered default %s", name)
 		}
-		if err := writeBootstrapFileIfNotExistsInRoot(storageHandle, storageAbs, name, data); err != nil {
+		created, err := writeBootstrapFileIfNotExistsInRoot(storageHandle, storageAbs, name, data)
+		if err != nil {
+			return err
+		}
+		if name == "config.yaml" {
+			configCreated = created
+		}
+	}
+	if configCreated {
+		data, ok := topDefaults[config.ArtifactSchemaRecordFilename]
+		if !ok {
+			return fmt.Errorf("missing rendered default %s", config.ArtifactSchemaRecordFilename)
+		}
+		if _, err := writeBootstrapFileIfNotExistsInRoot(storageHandle, storageAbs, config.ArtifactSchemaRecordFilename, data); err != nil {
 			return err
 		}
 	}
 
 	templatesAbs := filepath.Join(storageAbs, "templates")
 	for fileName, data := range templateDefaults {
-		if err := writeBootstrapFileIfNotExistsInRoot(templatesHandle, templatesAbs, fileName, data); err != nil {
+		if _, err := writeBootstrapFileIfNotExistsInRoot(templatesHandle, templatesAbs, fileName, data); err != nil {
 			return err
 		}
 	}
