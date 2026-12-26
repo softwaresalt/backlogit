@@ -18,7 +18,10 @@ import (
 const (
 	// ArtifactSchemaRecordFilename is the workspace requirement record name.
 	ArtifactSchemaRecordFilename = "artifact-schema.yaml"
-	workspaceContractFormat      = "1"
+	// ArtifactSchemaPublicationMarkerFilename names the create-only transaction
+	// marker used to recover interrupted bootstrap publication.
+	ArtifactSchemaPublicationMarkerFilename = ".artifact-schema.pending"
+	workspaceContractFormat                 = "1"
 )
 
 // ErrWorkspaceSchemaUnsupported identifies an invalid or unsupported workspace

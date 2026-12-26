@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -520,13 +521,46 @@ func WriteDefaults(workspacePath string) error {
 		return fmt.Errorf("marshal header-def: %w", err)
 	}
 
-	configCreated, err := writeFileIfNotExistsWithResult(filepath.Join(workspacePath, "config.yaml"), cfgData)
+	configPath := filepath.Join(workspacePath, "config.yaml")
+	_, configErr := os.Stat(configPath)
+	configMissing := errors.Is(configErr, os.ErrNotExist)
+	if configErr != nil && !configMissing {
+		return fmt.Errorf("inspect config.yaml: %w", configErr)
+	}
+	markerPath := filepath.Join(workspacePath, ArtifactSchemaPublicationMarkerFilename)
+	_, markerErr := os.Stat(markerPath)
+	publicationPending := markerErr == nil
+	if markerErr != nil && !errors.Is(markerErr, os.ErrNotExist) {
+		return fmt.Errorf("inspect artifact schema publication marker: %w", markerErr)
+	}
+	if configMissing && !publicationPending {
+		if _, err := writeFileIfNotExistsWithResult(markerPath, nil); err != nil {
+			return fmt.Errorf("create artifact schema publication marker: %w", err)
+		}
+		publicationPending = true
+	}
+	if publicationPending {
+		recordData, marshalErr := yaml.Marshal(ArtifactSchemaRecord{
+			ContractFormat: workspaceContractFormat,
+			ArtifactSchema: models.SupportedArtifactSchema,
+		})
+		if marshalErr != nil {
+			return fmt.Errorf("marshal artifact schema requirement: %w", marshalErr)
+		}
+		if _, err := writeFileIfNotExistsWithResult(
+			filepath.Join(workspacePath, ArtifactSchemaRecordFilename),
+			recordData,
+		); err != nil {
+			return fmt.Errorf("create artifact schema requirement for new config: %w", err)
+		}
+	}
+	_, err = writeFileIfNotExistsWithResult(configPath, cfgData)
 	if err != nil {
 		return fmt.Errorf("write config.yaml: %w", err)
 	}
-	if configCreated {
-		if err := WriteArtifactSchemaRecord(workspacePath, models.SupportedArtifactSchema); err != nil {
-			return fmt.Errorf("write artifact schema requirement for new config: %w", err)
+	if publicationPending {
+		if err := os.Remove(markerPath); err != nil {
+			return fmt.Errorf("remove artifact schema publication marker: %w", err)
 		}
 	}
 	if err := writeFileIfNotExists(filepath.Join(workspacePath, "registry.yaml"), regData); err != nil {
@@ -621,7 +655,10 @@ func writeFileIfNotExists(path string, data []byte) error {
 }
 
 func writeFileIfNotExistsWithResult(path string, data []byte) (bool, error) {
-	if _, err := os.Stat(path); err == nil {
+	if info, err := os.Stat(path); err == nil {
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("existing target is not a regular file")
+		}
 		return false, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, err
@@ -634,17 +671,35 @@ func writeFileIfNotExistsWithResult(path string, data []byte) (bool, error) {
 		return false, err
 	}
 	closed := false
+	committed := false
 	defer func() {
 		if !closed {
+			// Best-effort cleanup after a prior write failure.
 			_ = file.Close()
 		}
+		if !committed {
+			// A failed exclusive create is not a published file and must be retryable.
+			_ = os.Remove(path)
+		}
 	}()
-	if _, err := file.Write(data); err != nil {
-		return false, err
+	written := 0
+	for written < len(data) {
+		n, err := file.Write(data[written:])
+		if err != nil {
+			return false, fmt.Errorf("write file: %w", err)
+		}
+		if n == 0 {
+			return false, fmt.Errorf("write file: %w", io.ErrShortWrite)
+		}
+		written += n
+	}
+	if err := file.Sync(); err != nil {
+		return false, fmt.Errorf("sync file: %w", err)
 	}
 	closed = true
 	if err := file.Close(); err != nil {
-		return false, err
+		return false, fmt.Errorf("close file: %w", err)
 	}
+	committed = true
 	return true, nil
 }

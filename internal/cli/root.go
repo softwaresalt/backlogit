@@ -459,27 +459,70 @@ func writeWorkspaceBootstrapDefaults(wsRoot, storageHandle *os.Root, cleanRoot, 
 		return fmt.Errorf("render defaults: %w", err)
 	}
 
-	configCreated := false
+	configInfo, configStatErr := storageHandle.Lstat("config.yaml")
+	configMissing := errors.Is(configStatErr, os.ErrNotExist)
+	if configStatErr == nil {
+		configLink, configLinkErr := core.IsSymlinkOrReparsePoint(configInfo, filepath.Join(storageAbs, "config.yaml"))
+		if configLinkErr != nil || configLink || configInfo.Mode()&os.ModeIrregular != 0 || !configInfo.Mode().IsRegular() {
+			return fmt.Errorf("bootstrap target %s is redirected or not a regular file: %w",
+				filepath.Join(storageAbs, "config.yaml"), corerrors.ErrValidation)
+		}
+	} else if !configMissing {
+		return fmt.Errorf("inspect bootstrap target %s: %w", filepath.Join(storageAbs, "config.yaml"), configStatErr)
+	}
+	markerInfo, markerStatErr := storageHandle.Lstat(config.ArtifactSchemaPublicationMarkerFilename)
+	publicationPending := markerStatErr == nil
+	if publicationPending {
+		markerLink, markerLinkErr := core.IsSymlinkOrReparsePoint(
+			markerInfo,
+			filepath.Join(storageAbs, config.ArtifactSchemaPublicationMarkerFilename),
+		)
+		if markerLinkErr != nil || markerLink ||
+			markerInfo.Mode()&os.ModeIrregular != 0 || !markerInfo.Mode().IsRegular() {
+			return fmt.Errorf("artifact schema publication marker is redirected or not a regular file: %w",
+				corerrors.ErrValidation)
+		}
+	} else if !errors.Is(markerStatErr, os.ErrNotExist) {
+		return fmt.Errorf("inspect artifact schema publication marker: %w", markerStatErr)
+	}
+	if configMissing && !publicationPending {
+		if _, err := writeBootstrapFileIfNotExistsInRoot(
+			storageHandle,
+			storageAbs,
+			config.ArtifactSchemaPublicationMarkerFilename,
+			nil,
+		); err != nil {
+			return err
+		}
+		publicationPending = true
+	}
+	if publicationPending {
+		data, ok := topDefaults[config.ArtifactSchemaRecordFilename]
+		if !ok {
+			return fmt.Errorf("missing rendered default %s", config.ArtifactSchemaRecordFilename)
+		}
+		if _, err := writeBootstrapFileIfNotExistsInRoot(
+			storageHandle,
+			storageAbs,
+			config.ArtifactSchemaRecordFilename,
+			data,
+		); err != nil {
+			return err
+		}
+	}
+
 	for _, name := range []string{"config.yaml", "registry.yaml", "header-def.yaml", "stash.jsonl", "hooks.yaml", "migration.yaml"} {
 		data, ok := topDefaults[name]
 		if !ok {
 			return fmt.Errorf("missing rendered default %s", name)
 		}
-		created, err := writeBootstrapFileIfNotExistsInRoot(storageHandle, storageAbs, name, data)
-		if err != nil {
+		if _, err := writeBootstrapFileIfNotExistsInRoot(storageHandle, storageAbs, name, data); err != nil {
 			return err
-		}
-		if name == "config.yaml" {
-			configCreated = created
 		}
 	}
-	if configCreated {
-		data, ok := topDefaults[config.ArtifactSchemaRecordFilename]
-		if !ok {
-			return fmt.Errorf("missing rendered default %s", config.ArtifactSchemaRecordFilename)
-		}
-		if _, err := writeBootstrapFileIfNotExistsInRoot(storageHandle, storageAbs, config.ArtifactSchemaRecordFilename, data); err != nil {
-			return err
+	if publicationPending {
+		if err := storageHandle.Remove(config.ArtifactSchemaPublicationMarkerFilename); err != nil {
+			return fmt.Errorf("remove artifact schema publication marker: %w", err)
 		}
 	}
 
