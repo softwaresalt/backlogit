@@ -84,7 +84,7 @@ Out of scope: GSD delivery-order steps 2 and 4, section 6.3 (V7 to V9) and secti
   and reconstitute already do. Writers that only rewrite a record in place keep their
   artifact lock; migration takes it per record, and the stamp-lowering guard (INV2) refuses
   a write built from a pre-migration load
-* Exclusion waits are bounded (3 seconds for lifecycle global, 30 for the allocator), so a
+* Exclusion waits are bounded (30 seconds for lifecycle global, 30 for the allocator), so a
   concurrent writer fails closed, or proceeds after the run and follows the new requirement.
   A crash leaves the journal, and the gate refuses. A 1.13.0 process is only partly
   excluded: it holds the allocator lock while creating, but one already waiting for that
@@ -504,6 +504,12 @@ These edits were not re-reviewed by the plan-review personas.
 * Six other review findings are accepted by the operator as residual risk and are not fixed
   here: stash `3B97C4C5` for `226-S` and `ABCB4C23` for `227-S`. Each hold is lifted only
   after its entry is resolved by amending this plan and the tasks
+* Lifecycle wait (2026-12-26 UTC). Operator authorization, quoted: "Make sure to update to
+  apply the 30 second rule, not 3 seconds (a decimal place bug)". The 3-second lifecycle
+  wait was a decimal-place error. The 30-second value applies to the lifecycle global lock
+  wait and to the related create-concurrency test deadlines. Per-artifact and task gate
+  locks, reconcile locks and item-log lock waits (also 3 seconds in code) are separate
+  locks, and this amendment does not change them
 
 ## Plan Review
 
