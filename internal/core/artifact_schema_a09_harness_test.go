@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/softwaresalt/backlogit/internal/atomicfile"
 	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/models"
 )
@@ -175,6 +176,76 @@ func TestU223A09_AutoArchiveHoldsCompleteAggregateBeforeWriting(t *testing.T) {
 		artifactPath, findErr := FindArtifactPath(t.Context(), ws, item.ID)
 		require.NoError(t, findErr)
 		assert.Equal(t, "archive", filepath.Base(filepath.Dir(artifactPath)))
+	}
+}
+
+func TestU223A09_AutoArchiveLaterWriteFailureRollsBackAggregate(t *testing.T) {
+	ws := setupShipmentWorkspace(t)
+	items := createExpiredAutoArchiveItems(t, ws, 2)
+	ids := []string{items[0].ID, items[1].ID}
+	sort.Strings(ids)
+	failingID := ids[len(ids)-1]
+
+	type targetState struct {
+		path       string
+		raw        []byte
+		logPath    string
+		logRaw     []byte
+		logPresent bool
+	}
+	states := make(map[string]targetState, len(items))
+	for _, item := range items {
+		artifactPath, err := FindArtifactPath(t.Context(), ws, item.ID)
+		require.NoError(t, err)
+		raw, err := os.ReadFile(artifactPath)
+		require.NoError(t, err)
+		logPath := filepath.Join(WorkspaceLogsRoot(ws.RootPath), item.ID+".jsonl")
+		logRaw, logErr := os.ReadFile(logPath)
+		require.True(t, logErr == nil || os.IsNotExist(logErr))
+		states[item.ID] = targetState{
+			path:       artifactPath,
+			raw:        raw,
+			logPath:    logPath,
+			logRaw:     logRaw,
+			logPresent: logErr == nil,
+		}
+	}
+
+	previousWrite := replaceFileWriteFn
+	var failed atomic.Bool
+	replaceFileWriteFn = func(path string, content []byte, options atomicfile.Options) error {
+		if filepath.Base(filepath.Dir(path)) == "archive" &&
+			strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)) == failingID &&
+			failed.CompareAndSwap(false, true) {
+			return errors.New("deterministic later archive write failure")
+		}
+		return previousWrite(path, content, options)
+	}
+	t.Cleanup(func() { replaceFileWriteFn = previousWrite })
+
+	count, err := AutoArchive(t.Context(), ws.DB, ws, expiredAutoArchivePolicy())
+	require.Error(t, err)
+	assert.True(t, failed.Load(), "the deterministic later-target write failure must be exercised")
+	assert.Zero(t, count, "a failed aggregate archive must report no successful targets")
+
+	for _, item := range items {
+		state := states[item.ID]
+		artifactPath, findErr := FindArtifactPath(t.Context(), ws, item.ID)
+		require.NoError(t, findErr)
+		assert.Equal(t, filepath.Clean(state.path), filepath.Clean(artifactPath))
+		raw, readErr := os.ReadFile(state.path)
+		require.NoError(t, readErr)
+		assert.Equal(t, state.raw, raw, "rollback must restore target markdown byte-for-byte")
+		logRaw, readErr := os.ReadFile(state.logPath)
+		if state.logPresent {
+			require.NoError(t, readErr)
+			assert.Equal(t, state.logRaw, logRaw, "rollback must restore target history byte-for-byte")
+		} else {
+			assert.ErrorIs(t, readErr, os.ErrNotExist, "rollback must remove newly-created target history")
+		}
+		artifact, findErr := findArtifact(t.Context(), ws, item.ID)
+		require.NoError(t, findErr)
+		assert.Equal(t, models.StatusDone, artifact.Status)
 	}
 }
 
