@@ -1583,14 +1583,17 @@ type autoArchiveTarget struct {
 }
 
 type autoArchiveSnapshot struct {
-	target          autoArchiveTarget
-	originalPath    string
-	archivePath     string
-	raw             []byte
-	originalRawMode fs.FileMode
-	logPath         string
-	logRaw          []byte
-	logPresent      bool
+	target            autoArchiveTarget
+	originalPath      string
+	archivePath       string
+	raw               []byte
+	originalRawMode   fs.FileMode
+	archiveRaw        []byte
+	archiveRawMode    fs.FileMode
+	archiveRawPresent bool
+	logPath           string
+	logRaw            []byte
+	logPresent        bool
 }
 
 // AutoArchive scans for items in terminal statuses past the retention window and
@@ -1648,14 +1651,10 @@ func AutoArchive(ctx context.Context, database *sql.DB, ws *Workspace, policy *A
 	}
 	var rollbackErr error
 	if archiveErr != nil {
-		rollbackErr = rollbackAutoArchiveSet(lockedCtx, database, ws, snapshots[:count])
+		attempted := min(count+1, len(snapshots))
+		rollbackErr = rollbackAutoArchiveSet(lockedCtx, database, ws, snapshots[:attempted])
 	}
 	unlockErr := release()
-	if archiveErr == nil && unlockErr != nil {
-		rollbackErr = rollbackAutoArchiveSet(lockedCtx, database, ws, snapshots)
-		archiveErr = fmt.Errorf("release auto-archive aggregate locks: %w", unlockErr)
-		unlockErr = nil
-	}
 	if archiveErr != nil {
 		hooks.DiscardBufferedPostHooks(lockedCtx)
 		return 0, fmt.Errorf(
@@ -1666,7 +1665,7 @@ func AutoArchive(ctx context.Context, database *sql.DB, ws *Workspace, policy *A
 	hooks.FlushBufferedPostHooks(lockedCtx, ws.HookRunner)
 	stashQueue.run(ctx, ws)
 	if unlockErr != nil {
-		return 0, fmt.Errorf("auto-archive eligible set: release aggregate locks: %w", unlockErr)
+		return count, fmt.Errorf("auto-archive eligible set: release aggregate locks: %w", unlockErr)
 	}
 	return count, nil
 }
@@ -1851,6 +1850,27 @@ func preflightAutoArchiveTargets(
 		if err := preflightAutoArchiveDestination(currentPath, archivePath, fm); err != nil {
 			return nil, fmt.Errorf("preflight auto-archive destination for %s: %w", target.id, err)
 		}
+		archiveRaw := []byte(nil)
+		archiveRawMode := fs.FileMode(0)
+		archiveRawPresent := false
+		if filepath.Clean(currentPath) != filepath.Clean(archivePath) {
+			var archiveReadErr error
+			archiveRaw, archiveReadErr = os.ReadFile(archivePath)
+			switch {
+			case archiveReadErr == nil:
+				archiveInfo, statErr := os.Stat(archivePath)
+				if statErr != nil {
+					return nil, fmt.Errorf("stat auto-archive destination for %s: %w", target.id, statErr)
+				}
+				archiveRaw = append([]byte(nil), archiveRaw...)
+				archiveRawMode = archiveInfo.Mode().Perm()
+				archiveRawPresent = true
+			case os.IsNotExist(archiveReadErr):
+				archiveRaw = nil
+			default:
+				return nil, fmt.Errorf("read auto-archive destination for %s: %w", target.id, archiveReadErr)
+			}
+		}
 
 		logPath := filepath.Join(WorkspaceLogsRoot(ws.RootPath), target.id+".jsonl")
 		logRaw, logErr := os.ReadFile(logPath)
@@ -1859,14 +1879,17 @@ func preflightAutoArchiveTargets(
 			return nil, fmt.Errorf("read auto-archive target log %s: %w", target.id, logErr)
 		}
 		snapshots = append(snapshots, autoArchiveSnapshot{
-			target:          target,
-			originalPath:    currentPath,
-			archivePath:     archivePath,
-			raw:             append([]byte(nil), raw...),
-			originalRawMode: info.Mode().Perm(),
-			logPath:         logPath,
-			logRaw:          append([]byte(nil), logRaw...),
-			logPresent:      logPresent,
+			target:            target,
+			originalPath:      currentPath,
+			archivePath:       archivePath,
+			raw:               append([]byte(nil), raw...),
+			originalRawMode:   info.Mode().Perm(),
+			archiveRaw:        archiveRaw,
+			archiveRawMode:    archiveRawMode,
+			archiveRawPresent: archiveRawPresent,
+			logPath:           logPath,
+			logRaw:            append([]byte(nil), logRaw...),
+			logPresent:        logPresent,
 		})
 
 		if ws.HookRunner != nil {
@@ -1943,7 +1966,8 @@ func rollbackAutoArchiveTarget(
 	snapshot autoArchiveSnapshot,
 ) error {
 	samePath := filepath.Clean(snapshot.originalPath) == filepath.Clean(snapshot.archivePath)
-	if !samePath {
+	var rollbackErrs []error
+	if !samePath && !snapshot.archiveRawPresent {
 		movePlan, err := planArtifactMove(
 			ctx,
 			ws.RootPath,
@@ -1951,11 +1975,10 @@ func rollbackAutoArchiveTarget(
 			snapshot.originalPath,
 		)
 		if err != nil {
-			return fmt.Errorf("plan restore move: %w", err)
-		}
-		if movePlan.kind == artifactMoveGit {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("plan restore move: %w", err))
+		} else if movePlan.kind == artifactMoveGit {
 			if err := performArtifactMove(ctx, movePlan, "auto-archive rollback"); err != nil {
-				return fmt.Errorf("restore git move: %w", err)
+				rollbackErrs = append(rollbackErrs, fmt.Errorf("restore git move: %w", err))
 			}
 		}
 	}
@@ -1963,17 +1986,34 @@ func rollbackAutoArchiveTarget(
 		filepath.Dir(snapshot.originalPath),
 		WorkspaceDurableWrites(ws),
 	); err != nil {
-		return fmt.Errorf("create original directory: %w", err)
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("create original directory: %w", err))
 	}
 	if err := replaceFileWithOptions(ws, snapshot.originalPath, snapshot.raw); err != nil {
-		return fmt.Errorf("restore original raw state: %w", err)
-	}
-	if err := os.Chmod(snapshot.originalPath, snapshot.originalRawMode); err != nil {
-		return fmt.Errorf("restore original mode: %w", err)
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore original raw state: %w", err))
+	} else if err := os.Chmod(snapshot.originalPath, snapshot.originalRawMode); err != nil {
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore original mode: %w", err))
 	}
 	if !samePath {
-		if err := os.Remove(snapshot.archivePath); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove rolled-back archive copy: %w", err)
+		switch {
+		case snapshot.archiveRawPresent:
+			if err := replaceFileWithOptions(ws, snapshot.archivePath, snapshot.archiveRaw); err != nil {
+				rollbackErrs = append(
+					rollbackErrs,
+					fmt.Errorf("restore pre-existing archive destination: %w", err),
+				)
+			} else if err := os.Chmod(snapshot.archivePath, snapshot.archiveRawMode); err != nil {
+				rollbackErrs = append(
+					rollbackErrs,
+					fmt.Errorf("restore pre-existing archive destination mode: %w", err),
+				)
+			}
+		default:
+			if err := os.Remove(snapshot.archivePath); err != nil && !os.IsNotExist(err) {
+				rollbackErrs = append(
+					rollbackErrs,
+					fmt.Errorf("restore archive-destination absence: %w", err),
+				)
+			}
 		}
 	}
 	if _, err := database.ExecContext(
@@ -1982,22 +2022,37 @@ func rollbackAutoArchiveTarget(
 		snapshot.target.status,
 		snapshot.target.id,
 	); err != nil {
-		return fmt.Errorf("restore indexed status: %w", err)
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore indexed status: %w", err))
 	}
+	logRestored := false
 	if snapshot.logPresent {
 		if err := mkdirAllDurable(
 			filepath.Dir(snapshot.logPath),
 			WorkspaceDurableWrites(ws),
 		); err != nil {
-			return fmt.Errorf("create log directory: %w", err)
-		}
-		if err := replaceFileWithOptions(ws, snapshot.logPath, snapshot.logRaw); err != nil {
-			return fmt.Errorf("restore original item log: %w", err)
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("create log directory: %w", err))
+		} else if err := replaceFileWithOptions(ws, snapshot.logPath, snapshot.logRaw); err != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("restore original item log: %w", err))
+		} else {
+			logRestored = true
 		}
 	} else if err := os.Remove(snapshot.logPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove newly-created item log: %w", err)
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore item-log absence: %w", err))
+	} else {
+		logRestored = true
 	}
-	return nil
+	if logRestored {
+		if err := db.ReindexItemLog(
+			ctx,
+			database,
+			WorkspaceLocksRoot(ws.RootPath),
+			WorkspaceLogsRoot(ws.RootPath),
+			snapshot.target.id,
+		); err != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("reindex restored item log: %w", err))
+		}
+	}
+	return errors.Join(rollbackErrs...)
 }
 
 func recheckAutoArchiveTargets(
