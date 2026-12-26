@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -1554,81 +1553,13 @@ func (s *Server) handleQuarantineCheckpoint(ctx context.Context, request mcplib.
 	})
 }
 
-// writeSectionsToFile appends named section content to an artifact's Markdown body
-// using BEGIN/END markers. It reads the existing file, processes each section
-// individually to prevent duplication, and atomically rewrites the file.
+// writeSectionsToFile routes section changes through the governed core rewrite.
 func writeSectionsToFile(ctx context.Context, ws *core.Workspace, artifact *models.Artifact, sections map[string]string) error {
-	// Validate all section names before any I/O.
-	for name := range sections {
-		if err := parser.ValidateSectionName(name); err != nil {
-			return err
-		}
-	}
-	filePath, err := core.FindArtifactPath(ctx, ws, artifact.ID)
+	updated, err := core.WriteArtifactSections(ctx, ws, artifact.ID, sections)
 	if err != nil {
-		return fmt.Errorf("find artifact path: %w", err)
+		return fmt.Errorf("write artifact sections: %w", err)
 	}
-	raw, err := os.ReadFile(filePath)
-	if err != nil {
-		return fmt.Errorf("read artifact file: %w", err)
-	}
-	fm, body, err := models.ParseFrontmatter(string(raw))
-	if err != nil {
-		return fmt.Errorf("parse artifact: %w", err)
-	}
-
-	// Process each section individually to avoid the batch duplication bug:
-	// if one section is missing and another exists, only the missing one should
-	// be appended. Structural errors (not "section not found") propagate immediately.
-	// Iterate in sorted key order to produce deterministic output across runs.
-	sectionNames := make([]string, 0, len(sections))
-	for name := range sections {
-		sectionNames = append(sectionNames, name)
-	}
-	sort.Strings(sectionNames)
-	for _, name := range sectionNames {
-		value := sections[name]
-		singleSection := map[string]string{name: value}
-		updated, writeErr := parser.WriteSections(body, singleSection)
-		if writeErr != nil {
-			// A genuinely absent section is appended; malformed markers (a
-			// BEGIN with no matching END) are surfaced as an error so the write
-			// never silently duplicates or masks corruption.
-			if errors.Is(writeErr, parser.ErrSectionNotFound) {
-				body += "\n\n<!-- BEGIN:" + name + " -->\n" + value + "\n<!-- END:" + name + " -->"
-			} else {
-				return fmt.Errorf("write section %q: %w", name, writeErr)
-			}
-		} else {
-			body = updated
-		}
-	}
-
-	newContent := models.SerializeFrontmatter(fm, body)
-	tmp := filePath + ".tmp"
-	if err := os.WriteFile(tmp, []byte(newContent), 0o644); err != nil {
-		os.Remove(tmp) //nolint:errcheck
-		return fmt.Errorf("write artifact: %w", err)
-	}
-	if err := os.Rename(tmp, filePath); err != nil {
-		os.Remove(tmp) //nolint:errcheck
-		return fmt.Errorf("rename artifact: %w", err)
-	}
-
-	// Re-parse the rewritten artifact so the in-memory copy, SQLite
-	// (items.description), and the FTS index all reflect the new file body.
-	updated, parseErr := models.ArtifactFromFrontmatter(fm, body)
-	if parseErr != nil {
-		return fmt.Errorf("parse artifact after section write: %w", parseErr)
-	}
-	// Propagate the rewritten body back to the caller's artifact so the tool
-	// response (create-item / update-item) does not echo a stale description.
-	artifact.Description = updated.Description
-	if ws.DB != nil {
-		if upsertErr := db.UpsertItem(ctx, ws.DB, updated); upsertErr != nil {
-			return fmt.Errorf("sync index after section write: %w", upsertErr)
-		}
-	}
+	*artifact = *updated
 	return nil
 }
 
