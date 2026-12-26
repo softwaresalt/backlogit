@@ -82,3 +82,12 @@ required by the governed protocol.
 * `223.016-T` completed at `4fddd363`; review `READY`.
 * `223.017-T` completed at `165a1cbb`; review `READY_WITH_FOLLOWUPS`, P3 only:
   run the Unix no-follow runtime path on a Unix host.
+
+### Wave 5
+
+* `223.009-T` completed at final review-fix `07c2c415`; review `READY`.
+* `223.018-T` completed at final review-fix `b95d7a77`; review `READY`.
+* `223.020-T` completed at `ef2876f2`; review `READY`.
+* `223.023-T` completed at review-fix `c95c7c51`; review `READY`.
+* Operator pushed `b95d7a77` at
+  `2026-12-26T03:43:00Z`; Ship subsequently pushed all new commits non-force.
