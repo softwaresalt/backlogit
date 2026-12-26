@@ -281,12 +281,20 @@ func lockShipmentLifecycleGlobal(
 	ctx context.Context,
 	ws *Workspace,
 ) (context.Context, func() error, error) {
+	return lockShipmentLifecycleGlobalWithBoundedWait(ctx, ws, defaultGateLockBoundedWait)
+}
+
+func lockShipmentLifecycleGlobalWithBoundedWait(
+	ctx context.Context,
+	ws *Workspace,
+	boundedWait time.Duration,
+) (context.Context, func() error, error) {
 	caller := shipmentLifecycleLockCaller()
 	alreadyHeld, err := validateShipmentLifecycleGlobalReentry(ctx, ws, caller)
 	if err != nil {
 		return ctx, nil, err
 	}
-	lockedCtx, unlock, err := lockShipmentLifecycleGlobalRaw(ctx, ws, caller)
+	lockedCtx, unlock, err := lockShipmentLifecycleGlobalRawWithBoundedWait(ctx, ws, caller, boundedWait)
 	if err != nil {
 		return ctx, nil, err
 	}
@@ -307,6 +315,15 @@ func lockShipmentLifecycleGlobalRaw(
 	ws *Workspace,
 	caller string,
 ) (context.Context, func() error, error) {
+	return lockShipmentLifecycleGlobalRawWithBoundedWait(ctx, ws, caller, defaultGateLockBoundedWait)
+}
+
+func lockShipmentLifecycleGlobalRawWithBoundedWait(
+	ctx context.Context,
+	ws *Workspace,
+	caller string,
+	boundedWait time.Duration,
+) (context.Context, func() error, error) {
 	held, err := validateShipmentLifecycleGlobalReentry(ctx, ws, caller)
 	if err != nil {
 		return ctx, nil, err
@@ -321,7 +338,7 @@ func lockShipmentLifecycleGlobalRaw(
 	if hook != nil {
 		hook("attempt")
 	}
-	unlock, err := lockShipmentMembership(ctx, ws, shipmentLifecycleGlobalLockID)
+	unlock, err := lockShipmentMembershipWithBoundedWait(ctx, ws, shipmentLifecycleGlobalLockID, boundedWait)
 	if err != nil {
 		return ctx, nil, err
 	}
@@ -1514,6 +1531,15 @@ func lockArtifactMutations(ctx context.Context, ws *Workspace, ids []string) (co
 // lockShipmentMembership acquires the stable per-shipment advisory lock used
 // to serialize membership reads and writes across relocation.
 func lockShipmentMembership(ctx context.Context, ws *Workspace, shipmentID string) (unlock func() error, err error) {
+	return lockShipmentMembershipWithBoundedWait(ctx, ws, shipmentID, defaultGateLockBoundedWait)
+}
+
+func lockShipmentMembershipWithBoundedWait(
+	ctx context.Context,
+	ws *Workspace,
+	shipmentID string,
+	boundedWait time.Duration,
+) (unlock func() error, err error) {
 	locksDir := filepath.Join(WorkspaceStorageRoot(ws.RootPath), shipmentMembershipLocksDirName)
 	if mkErr := os.MkdirAll(locksDir, 0o755); mkErr != nil {
 		return nil, fmt.Errorf("create shipment membership locks directory: %w", mkErr)
@@ -1550,7 +1576,7 @@ func lockShipmentMembership(ctx context.Context, ws *Workspace, shipmentID strin
 	if !pathContained(realLocksDir, stableKey) {
 		return nil, fmt.Errorf("shipment ID %q resolves outside the shipment membership locks directory: %w", shipmentID, blerrors.ErrValidation)
 	}
-	return lockTaskFileWithHeartbeat(ctx, stableKey, defaultGateLockBoundedWait, defaultGateLockHeartbeat)
+	return lockTaskFileWithHeartbeat(ctx, stableKey, boundedWait, defaultGateLockHeartbeat)
 }
 
 // shipmentMembershipLocksDirName is the fixed, dotfile-prefixed subdirectory

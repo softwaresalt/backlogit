@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/softwaresalt/backlogit/internal/atomicfile"
 	"github.com/softwaresalt/backlogit/internal/config"
@@ -41,6 +42,8 @@ type createOptions struct {
 	// scan across a bulk-create batch instead of scanning once per create.
 	canonicalCache *CanonicalCache
 }
+
+const createLifecycleBarrierBoundedWait = 30 * time.Second
 
 // WithParent sets the parent artifact ID.
 func WithParent(id string) Option {
@@ -137,16 +140,6 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	if ws == nil || ws.Config == nil {
 		return nil, fmt.Errorf("workspace config is required")
 	}
-	lockedCtx, unlockLifecycle, lockErr := lockShipmentLifecycleGlobal(ctx, ws)
-	if lockErr != nil {
-		return nil, fmt.Errorf("create artifact %q: lock lifecycle global: %w", title, lockErr)
-	}
-	defer func() {
-		if err := unlockLifecycle(); err != nil {
-			slog.WarnContext(ctx, "release lifecycle lock after artifact create", "title", title, "error", err)
-		}
-	}()
-	ctx = lockedCtx
 	o := &createOptions{}
 	for _, opt := range opts {
 		opt(o)
@@ -189,6 +182,41 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		}
 		if err := ws.HookRunner.FirePre(ctx, hooks.HookCreateArtifact, hookCtx); err != nil {
 			return nil, fmt.Errorf("pre-create hook: %w", err)
+		}
+	}
+
+	// Only creates that can introduce an adoption-visible cross-reference need
+	// the lifecycle barrier. Root creates remain independently concurrent;
+	// reference-bearing creates join the barrier before ID allocation so the
+	// acquisition order stays lifecycle-global -> id_allocator.
+	var releaseLifecycleLock func()
+	if createCarriesAdoptionVisibleReference(artifactType, o) {
+		lockedLifecycleCtx, unlockLifecycle, lockErr := lockShipmentLifecycleGlobalWithBoundedWait(
+			ctx,
+			ws,
+			createLifecycleBarrierBoundedWait,
+		)
+		if lockErr != nil {
+			return nil, fmt.Errorf("create artifact %q: lock lifecycle global: %w", title, lockErr)
+		}
+		ctx = lockedLifecycleCtx
+		lifecycleUnlocked := false
+		releaseLifecycleLock = func() {
+			if lifecycleUnlocked {
+				return
+			}
+			lifecycleUnlocked = true
+			if err := unlockLifecycle(); err != nil {
+				slog.WarnContext(ctx, "release lifecycle lock after artifact create", "title", title, "error", err)
+			}
+		}
+		defer releaseLifecycleLock()
+
+		// Adoption can rename a parent while the unlocked pre-flight work runs.
+		// Revalidate hierarchy after joining the barrier so a reference-bearing
+		// create cannot persist the stale pre-adoption relationship.
+		if err := validateArtifactParent(ctx, ws, artifactType, o.ParentID); err != nil {
+			return nil, err
 		}
 	}
 
@@ -489,6 +517,9 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		o.canonicalCache.record(artifactID, filePath)
 	}
 	releaseAllocLock()
+	if releaseLifecycleLock != nil {
+		releaseLifecycleLock()
+	}
 	// Fire post-create hooks.
 	if ws.HookRunner != nil {
 		hookCtx := hooks.HookContext{
@@ -507,6 +538,20 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	}
 
 	return artifact, nil
+}
+
+func createCarriesAdoptionVisibleReference(artifactType string, o *createOptions) bool {
+	if o == nil {
+		return false
+	}
+	if o.ParentID != "" || len(o.Dependencies) > 0 {
+		return true
+	}
+	if artifactType != "shipment" || o.Fields == nil {
+		return false
+	}
+	_, carriesItems := o.Fields["items"]
+	return carriesItems
 }
 
 func validateArtifactParent(ctx context.Context, ws *Workspace, artifactType string, parentID string) error {

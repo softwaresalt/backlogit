@@ -76,56 +76,78 @@ func TestU5_CrossBranchAndMultiSessionArtifactIDSequenceReservation(t *testing.T
 
 	t.Run("concurrent-multisession-creates-no-collision", func(t *testing.T) {
 		ws := setupShipmentWorkspace(t)
-		ctx := context.Background()
-
-		parent, err := CreateArtifact(ctx, ws, "Concurrent Parent", "feature")
+		const n = 20
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		parent, err := CreateArtifact(context.Background(), ws, "Concurrent Parent", "feature")
 		require.NoError(t, err)
 
-		const n = 10
+		allPreHooksEntered := make(chan struct{})
+		releasePreHooks := make(chan struct{})
+		var enteredMu sync.Mutex
+		entered := 0
+		runner := hooks.NewHookRunner()
+		runner.Register(hooks.HookCreateArtifact, hooks.PhasePre, hooks.HookRegistration{
+			Name: "concurrent-create-barrier",
+			Fn: func(hookCtx context.Context, _ hooks.HookContext) error {
+				enteredMu.Lock()
+				entered++
+				if entered == n {
+					close(allPreHooksEntered)
+				}
+				enteredMu.Unlock()
+				select {
+				case <-releasePreHooks:
+					return nil
+				case <-hookCtx.Done():
+					return hookCtx.Err()
+				}
+			},
+		})
+		ws.HookRunner = runner
+
 		var wg sync.WaitGroup
-		errs := make(chan error, n*2)
-		featureIDs := make(chan string, n)
-		taskIDs := make(chan string, n)
+		errs := make(chan error, n)
+		artifactIDs := make(chan string, n)
 
 		for i := range n {
-			wg.Add(2)
+			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
-				f, createErr := CreateArtifact(ctx, ws, fmt.Sprintf("Concurrent Feature %d", idx), "feature")
+				artifactType := "feature"
+				var opts []Option
+				if idx%2 == 1 {
+					artifactType = "task"
+					opts = append(opts, WithParent(parent.ID))
+				}
+				created, createErr := CreateArtifact(ctx, ws, fmt.Sprintf("Concurrent Artifact %d", idx), artifactType, opts...)
 				if createErr != nil {
 					errs <- createErr
 					return
 				}
-				featureIDs <- f.ID
+				artifactIDs <- created.ID
 			}(i)
-			go func(idx int) {
-				defer wg.Done()
-				task, createErr := CreateArtifact(ctx, ws, fmt.Sprintf("Concurrent Task %d", idx), "task", WithParent(parent.ID))
-				if createErr != nil {
-					errs <- createErr
-					return
-				}
-				taskIDs <- task.ID
-			}(i)
+		}
+
+		select {
+		case <-allPreHooksEntered:
+			close(releasePreHooks)
+		case <-time.After(time.Second):
+			close(releasePreHooks)
+			t.Fatal("independent creates could not reach pre-create hooks concurrently")
 		}
 		wg.Wait()
 		close(errs)
-		close(featureIDs)
-		close(taskIDs)
+		close(artifactIDs)
 
 		for err := range errs {
 			require.NoError(t, err)
 		}
-		seenFeatures := map[string]bool{}
-		for id := range featureIDs {
-			seenFeatures[id] = true
+		seenArtifacts := map[string]bool{}
+		for id := range artifactIDs {
+			seenArtifacts[id] = true
 		}
-		seenTasks := map[string]bool{}
-		for id := range taskIDs {
-			seenTasks[id] = true
-		}
-		assert.Len(t, seenFeatures, n)
-		assert.Len(t, seenTasks, n)
+		assert.Len(t, seenArtifacts, n)
 	})
 
 	t.Run("compensated-rollback-on-hook-veto-and-db-failure", func(t *testing.T) {

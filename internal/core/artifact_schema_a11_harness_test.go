@@ -189,6 +189,82 @@ func TestU223A11_AddArtifactLinkJoinsAdoptionLifecycleBarrier(t *testing.T) {
 	assert.NotEqual(t, task.ID, rewrittenSource.Links[0].TargetID)
 }
 
+func TestU223A11_CreateReferenceJoinsAdoptionLifecycleBarrier(t *testing.T) {
+	ws := setupShipmentWorkspace(t)
+	sourceParent, err := CreateArtifact(t.Context(), ws, "create barrier source parent", "feature")
+	require.NoError(t, err)
+	oldParent, err := CreateArtifact(t.Context(), ws, "create barrier old parent", "feature")
+	require.NoError(t, err)
+	newParent, err := CreateArtifact(t.Context(), ws, "create barrier new parent", "feature")
+	require.NoError(t, err)
+	task, err := CreateArtifact(t.Context(), ws, "create barrier adopted task", "task", WithParent(oldParent.ID))
+	require.NoError(t, err)
+
+	createAcquired := make(chan struct{})
+	releaseCreate := make(chan struct{})
+	var pauseOnce sync.Once
+	createCtx := context.WithValue(t.Context(), shipmentLifecycleGlobalLockHookContextKey{}, func(phase string) {
+		if phase != "acquired" {
+			return
+		}
+		pauseOnce.Do(func() {
+			close(createAcquired)
+			<-releaseCreate
+		})
+	})
+
+	type createOutcome struct {
+		artifact *models.Artifact
+		err      error
+	}
+	createDone := make(chan createOutcome, 1)
+	go func() {
+		created, createErr := CreateArtifact(
+			createCtx,
+			ws,
+			"create barrier referencing task",
+			"task",
+			WithParent(sourceParent.ID),
+			WithDependencies([]string{task.ID}),
+		)
+		createDone <- createOutcome{artifact: created, err: createErr}
+	}()
+	<-createAcquired
+
+	type adoptOutcome struct {
+		newID string
+		err   error
+	}
+	adoptDone := make(chan adoptOutcome, 1)
+	go func() {
+		result, adoptErr := AdoptItem(t.Context(), ws, task.ID, newParent.ID)
+		outcome := adoptOutcome{err: adoptErr}
+		if result != nil {
+			outcome.newID = result.NewID
+		}
+		adoptDone <- outcome
+	}()
+
+	select {
+	case outcome := <-adoptDone:
+		t.Fatalf("adoption bypassed the create reference barrier: new ID %q, err %v", outcome.newID, outcome.err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(releaseCreate)
+	created := <-createDone
+	require.NoError(t, created.err)
+	require.NotNil(t, created.artifact)
+
+	adopted := <-adoptDone
+	require.NoError(t, adopted.err)
+	rewrittenSource, err := findArtifact(t.Context(), ws, created.artifact.ID)
+	require.NoError(t, err)
+	require.Len(t, rewrittenSource.Dependencies, 1)
+	assert.Equal(t, adopted.newID, rewrittenSource.Dependencies[0].ID)
+	assert.NotEqual(t, task.ID, rewrittenSource.Dependencies[0].ID)
+}
+
 func installPreLockMutationBarrier(t *testing.T, targetID string, mutate func()) {
 	t.Helper()
 	previous := persistArtifactPreLockHook
