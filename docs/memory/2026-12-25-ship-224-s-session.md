@@ -136,3 +136,22 @@ required by the governed protocol.
 * Moving `223.011-T` directly from `done` to `active` is prohibited by the
   backlog transition hook. The task remains recorded `done`, with a review
   pending comment, until the final review gate resolves
+
+## Final authorized review result
+
+* Reviewed HEAD: `17d9e2c30fbcc1a1e766079c6816f04c4c8b5f7e`
+* Outcome: `BLOCKED`
+* Findings: P0/P1/P2/P3 = `0/2/0/0`
+* No further `223.011-T` review-fix cycle is permitted by the operator's
+  Option 1 decision
+* Remaining P1-1: `internal/core/id_history_test.go` retains a separate
+  3-second concurrent-create wall-clock assertion
+* Remaining P1-2: `CreateArtifact` releases `id_allocator.lock` before the
+  schema gate and create commit, allowing a prepared create to publish after
+  migration and violating the planned `INV9`/`D19` exclusion
+* Exact clearing action: resolve both P1 findings in a newly authorized
+  follow-up work unit, then rerun `223.011` gates and report-only review
+* The governed backlog transition refuses `done` to `active`, so the status
+  mismatch is recorded through the task comment rather than bypassing the
+  transition policy
+* Shipment execution is halted before `223.012-T`; no PR was created
