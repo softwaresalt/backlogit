@@ -8,6 +8,10 @@ import (
 	"github.com/softwaresalt/backlogit/internal/models"
 )
 
+// artifactSchemaPreflightBarrierHook is a test seam that runs after scope
+// preflight and before the caller can create its journal.
+var artifactSchemaPreflightBarrierHook func()
+
 // preflightArtifactSchemaScope verifies that every artifact in scope can be
 // rewritten at the supported schema version without modifying the workspace.
 func preflightArtifactSchemaScope(ctx context.Context, ws *Workspace, itemIDs []string) error {
@@ -27,6 +31,9 @@ func preflightArtifactSchemaScope(ctx context.Context, ws *Workspace, itemIDs []
 		if err := validateArtifactSchemaStamp(frontmatter); err != nil {
 			return fmt.Errorf("validate artifact schema for %s: %w", itemID, err)
 		}
+	}
+	if artifactSchemaPreflightBarrierHook != nil {
+		artifactSchemaPreflightBarrierHook()
 	}
 	return nil
 }

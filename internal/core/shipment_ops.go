@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1020,10 +1021,13 @@ func RemoveFromShipment(
 		}
 	}()
 
-	if _, err := GetShipment(ctx, ws, shipmentID); err != nil {
+	preLockShipment, err := GetShipment(ctx, ws, shipmentID)
+	if err != nil {
 		return nil, err
 	}
-	lockedCtx, artifactUnlock, err := lockArtifactMutations(ctx, ws, []string{shipmentID, itemID})
+	preLockMembers := NormalizeShipmentItems(preLockShipment)
+	lockIDs := uniqueNonEmptyStrings(append([]string{shipmentID, itemID}, preLockMembers...))
+	lockedCtx, artifactUnlock, err := lockArtifactMutations(ctx, ws, lockIDs)
 	if err != nil {
 		return nil, fmt.Errorf("lock shipment %s removal aggregate: %w", shipmentID, err)
 	}
@@ -1038,13 +1042,16 @@ func RemoveFromShipment(
 	if err != nil {
 		return nil, err
 	}
+	if !slices.Equal(preLockMembers, NormalizeShipmentItems(shipment)) {
+		return nil, fmt.Errorf("shipment %s membership changed while acquiring removal locks: %w",
+			shipmentID, blerrors.ErrShipmentConflict)
+	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s remove artifact schemas: %w", shipmentID, err)
+	}
 	plan, err := planRemoval(ctx, ws, shipment, itemID, opts)
 	if err != nil {
 		return nil, err
-	}
-	preflightScope := uniqueNonEmptyStrings(append([]string{shipmentID}, plan.before...))
-	if err := preflightArtifactSchemaScope(ctx, ws, preflightScope); err != nil {
-		return nil, fmt.Errorf("preflight shipment %s remove artifact schemas: %w", shipmentID, err)
 	}
 
 	memberPreimages, err := manifestMemberPreimages(ctx, ws, plan.before)
@@ -1181,12 +1188,21 @@ func MoveShipmentItem(
 		}(shipmentID)
 	}
 
-	for _, shipmentID := range []string{fromShipmentID, toShipmentID} {
-		if _, err := GetShipment(ctx, ws, shipmentID); err != nil {
-			return nil, err
-		}
+	preLockFrom, err := GetShipment(ctx, ws, fromShipmentID)
+	if err != nil {
+		return nil, err
 	}
-	lockedCtx, artifactUnlock, err := lockArtifactMutations(ctx, ws, []string{fromShipmentID, toShipmentID, itemID})
+	preLockTo, err := GetShipment(ctx, ws, toShipmentID)
+	if err != nil {
+		return nil, err
+	}
+	preLockFromMembers := NormalizeShipmentItems(preLockFrom)
+	preLockToMembers := NormalizeShipmentItems(preLockTo)
+	lockIDs := uniqueNonEmptyStrings(append(
+		append([]string{fromShipmentID, toShipmentID, itemID}, preLockFromMembers...),
+		preLockToMembers...,
+	))
+	lockedCtx, artifactUnlock, err := lockArtifactMutations(ctx, ws, lockIDs)
 	if err != nil {
 		return nil, fmt.Errorf("lock item %s move aggregate: %w", itemID, err)
 	}
@@ -1201,20 +1217,24 @@ func MoveShipmentItem(
 	if err != nil {
 		return nil, err
 	}
+	if !slices.Equal(preLockFromMembers, NormalizeShipmentItems(from)) {
+		return nil, fmt.Errorf("source shipment %s membership changed while acquiring move locks: %w",
+			fromShipmentID, blerrors.ErrShipmentConflict)
+	}
 	to, err := readShipmentFromDiskReadOnly(ws, toShipmentID)
 	if err != nil {
 		return nil, err
 	}
+	if !slices.Equal(preLockToMembers, NormalizeShipmentItems(to)) {
+		return nil, fmt.Errorf("target shipment %s membership changed while acquiring move locks: %w",
+			toShipmentID, blerrors.ErrShipmentConflict)
+	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment item %s move artifact schemas: %w", itemID, err)
+	}
 	plan, err := planMove(ctx, ws, from, to, itemID, opts)
 	if err != nil {
 		return nil, err
-	}
-	preflightScope := uniqueNonEmptyStrings(append(
-		append([]string{fromShipmentID, toShipmentID}, plan.fromBefore...),
-		plan.toBefore...,
-	))
-	if err := preflightArtifactSchemaScope(ctx, ws, preflightScope); err != nil {
-		return nil, fmt.Errorf("preflight shipment item %s move artifact schemas: %w", itemID, err)
 	}
 	memberPreimages, err := manifestMemberPreimages(ctx, ws, plan.fromBefore)
 	if err != nil {

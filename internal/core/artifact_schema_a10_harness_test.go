@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,97 @@ func TestU223A10_ManifestMutationsPreflightArtifactSchemaScope(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			assertFunctionCalls(t, testCase.fileName, testCase.function, "preflightArtifactSchemaScope")
+		})
+	}
+}
+
+func TestU223A10_ManifestMutationsHoldExplicitScopeThroughJournal(t *testing.T) {
+	for _, testCase := range []struct {
+		name     string
+		run      func(*testing.T, *u1Fixture) error
+		artifact func(*u1Fixture) []string
+		observer func(*u1Fixture) string
+	}{
+		{
+			name: "remove",
+			run: func(t *testing.T, fx *u1Fixture) error {
+				_, err := RemoveFromShipment(fx.ctx, fx.ws, fx.shipA.ID, fx.task1.ID, ShipmentManifestOptions{})
+				return err
+			},
+			artifact: func(fx *u1Fixture) []string {
+				return append([]string{fx.shipA.ID}, fx.feat.ID, fx.task1.ID, fx.task2.ID)
+			},
+			observer: func(fx *u1Fixture) string { return fx.task2.ID },
+		},
+		{
+			name: "move",
+			run: func(t *testing.T, fx *u1Fixture) error {
+				_, err := MoveShipmentItem(
+					fx.ctx,
+					fx.ws,
+					fx.task1.ID,
+					fx.shipA.ID,
+					fx.shipB.ID,
+					ShipmentManifestOptions{},
+				)
+				return err
+			},
+			artifact: func(fx *u1Fixture) []string {
+				return []string{
+					fx.shipA.ID, fx.shipB.ID,
+					fx.feat.ID, fx.feat2.ID,
+					fx.task1.ID, fx.task2.ID, fx.task3.ID,
+				}
+			},
+			observer: func(fx *u1Fixture) string { return fx.task2.ID },
+		},
+		{
+			name: "reorder",
+			run: func(t *testing.T, fx *u1Fixture) error {
+				_, err := ReorderShipment(fx.ctx, fx.ws, fx.shipA.ID, ShipmentManifestOptions{Auto: true})
+				return err
+			},
+			artifact: func(fx *u1Fixture) []string {
+				return append([]string{fx.shipA.ID}, fx.feat.ID, fx.task1.ID, fx.task2.ID)
+			},
+			observer: func(fx *u1Fixture) string { return fx.task2.ID },
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			fx := newU1Fixture(t)
+			expected := uniqueNonEmptyStrings(testCase.artifact(fx))
+			sort.Strings(expected)
+			observerID := testCase.observer(fx)
+
+			var acquired []string
+			previousLockHook := artifactMutationLockBarrierHook
+			artifactMutationLockBarrierHook = func(lockedID string) {
+				acquired = append(acquired, lockedID)
+			}
+			previousPreflightHook := artifactSchemaPreflightBarrierHook
+			observerErr := error(nil)
+			preflightObserved := false
+			artifactSchemaPreflightBarrierHook = func() {
+				preflightObserved = true
+				artifactMutationLockBarrierHook = nil
+				unlock, err := lockArtifactMutation(fx.ctx, fx.ws, observerID)
+				observerErr = err
+				if unlock != nil {
+					require.NoError(t, unlock())
+				}
+				artifactMutationLockBarrierHook = previousLockHook
+			}
+			t.Cleanup(func() {
+				artifactMutationLockBarrierHook = previousLockHook
+				artifactSchemaPreflightBarrierHook = previousPreflightHook
+			})
+
+			require.NoError(t, testCase.run(t, fx))
+			require.True(t, preflightObserved, "operation never reached the post-preflight barrier")
+			assert.Equal(t, expected, acquired[:min(len(acquired), len(expected))],
+				"artifact locks must be acquired in sorted explicit-scope order")
+			assert.ErrorIs(t, observerErr, ErrTaskBusy,
+				"unrelated manifest member %s must remain locked through preflight and journal", observerID)
 		})
 	}
 }
