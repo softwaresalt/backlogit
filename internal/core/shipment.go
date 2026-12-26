@@ -1453,6 +1453,13 @@ func artifactMutationLockPath(ws *Workspace, artifactID string) (string, error) 
 // the previous value in t.Cleanup.
 var artifactMutationLockBarrierHook func(artifactID string)
 
+func gateArtifactMutationWorkspaceRequirement(ws *Workspace) error {
+	if _, err := config.ReadWorkspaceSchemaRequirement(workspaceStorageRoot(ws)); err != nil {
+		return fmt.Errorf("validate workspace artifact schema requirement before mutation: %w", err)
+	}
+	return nil
+}
+
 func lockArtifactMutation(ctx context.Context, ws *Workspace, artifactID string) (func() error, error) {
 	if artifactMutationLockHeld(ctx, artifactID) {
 		return func() error { return nil }, nil
@@ -1468,6 +1475,12 @@ func lockArtifactMutation(ctx context.Context, ws *Workspace, artifactID string)
 	if artifactMutationLockBarrierHook != nil {
 		artifactMutationLockBarrierHook(artifactID)
 	}
+	if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+		if unlockErr := unlock(); unlockErr != nil {
+			return nil, errors.Join(err, fmt.Errorf("release artifact mutation lock after workspace requirement refusal: %w", unlockErr))
+		}
+		return nil, err
+	}
 	return unlock, nil
 }
 
@@ -1475,6 +1488,7 @@ func lockArtifactMutations(ctx context.Context, ws *Workspace, ids []string) (co
 	// Aggregate mutation locks share the lifecycle-global domain. Acquiring the
 	// barrier here keeps less-obvious callers (archive reconciliation, adoption,
 	// and unarchive) on the same global -> artifact order as shipment writers.
+	_, lifecycleAlreadyHeld := ctx.Value(shipmentLifecycleGlobalLockContextKey{}).(struct{})
 	lockedLifecycleCtx, globalUnlock, err := lockShipmentLifecycleGlobal(ctx, ws)
 	if err != nil {
 		return ctx, nil, fmt.Errorf("lock shipment lifecycle before artifact mutations: %w", err)
@@ -1493,6 +1507,7 @@ func lockArtifactMutations(ctx context.Context, ws *Workspace, ids []string) (co
 	uniqueIDs := uniqueNonEmptyStrings(ids)
 	sort.Strings(uniqueIDs)
 	unlocks := make([]func() error, 0, len(uniqueIDs))
+	acquiredMutationLock := false
 	for _, id := range uniqueIDs {
 		if artifactMutationLockHeld(ctx, id) {
 			continue
@@ -1506,8 +1521,14 @@ func lockArtifactMutations(ctx context.Context, ws *Workspace, ids []string) (co
 			return ctx, nil, releaseAfterFailure(fmt.Errorf("lock artifact %s: %w", id, err), unlocks)
 		}
 		unlocks = append(unlocks, unlock)
+		acquiredMutationLock = true
 		if artifactMutationLockBarrierHook != nil {
 			artifactMutationLockBarrierHook(id)
+		}
+	}
+	if acquiredMutationLock || !lifecycleAlreadyHeld {
+		if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+			return ctx, nil, releaseAfterFailure(err, unlocks)
 		}
 	}
 	lockedCtx := withArtifactMutationLocks(ctx, uniqueIDs)

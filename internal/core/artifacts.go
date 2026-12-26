@@ -244,6 +244,14 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	}
 	defer releaseAllocLock()
 
+	// The allocator is the create-path exclusion point. Re-read the persisted
+	// workspace requirement only after acquiring it so a create that waited
+	// cannot proceed with a stale requirement captured when the workspace was
+	// opened, and do so before allocating an ID or reserving any sequence.
+	if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+		return nil, fmt.Errorf("create artifact %q: %w", title, err)
+	}
+
 	artifactID := ""
 	reservedIDs, reservedErr := readReservedSequenceIDs(ws)
 	if reservedErr != nil {
