@@ -91,3 +91,26 @@ required by the governed protocol.
 * `223.023-T` completed at review-fix `c95c7c51`; review `READY`.
 * Operator pushed `b95d7a77` at
   `2026-12-26T03:43:00Z`; Ship subsequently pushed all new commits non-force.
+
+## Session-limit authorization
+
+* Operator authorization: `2026-12-26T08:57:00Z`
+* Scope: the 20-tasks-per-session stop condition is lifted only for the
+  remaining tasks of shipment `224-S`
+* Exclusions: no authorization for shipments `225-S` or later and no merge
+  authorization
+* All other circuit breakers, waivers, review limits, and gates remain active
+
+## Wave 6 review halt
+
+* `223.010-T` completed and reviewed `READY` at `e06819ec`.
+* `223.011-T` remains active after the maximum review-fix cycle was reached.
+* Latest reviewed HEAD: `6363a0df50f3afd9314a466f21ccb3a9b0398735`
+* Readiness: `BLOCKED`; P0/P1/P2/P3 = `0/1/0/0`
+* Exact blocker: the 20-reference-bearing-create race test can exceed its
+  required 3-second bound under `-race`; one of five runs completed 19/20
+  within the bound.
+* Exact clearing action: redesign the same-process lifecycle-lock handoff or
+  reduce the critical section so 20 concurrent reference-bearing creates
+  reliably complete within 3 seconds under repeated `go test -race`, then
+  re-run the report-only review gate.
