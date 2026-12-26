@@ -109,6 +109,9 @@ func DisposeQueuedShipment(ctx context.Context, ws *Workspace, id string, opts S
 	if err := requireNoLiveShipmentDependents(lockedCtx, ws, id); err != nil {
 		return nil, err
 	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s disposition artifact schemas: %w", id, err)
+	}
 
 	preimage := shipmentLifecyclePreimage{
 		Shipment: rawCurrent,

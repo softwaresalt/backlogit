@@ -380,6 +380,10 @@ func ReorderShipment(
 	if err != nil {
 		return nil, err
 	}
+	preflightScope := uniqueNonEmptyStrings(append([]string{shipmentID}, plan.before...))
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightScope); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s reorder artifact schemas: %w", shipmentID, err)
+	}
 	memberPreimages, err := manifestMemberPreimages(ctx, ws, plan.before)
 	if err != nil {
 		return nil, err

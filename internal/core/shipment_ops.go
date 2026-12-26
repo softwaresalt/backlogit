@@ -1042,6 +1042,10 @@ func RemoveFromShipment(
 	if err != nil {
 		return nil, err
 	}
+	preflightScope := uniqueNonEmptyStrings(append([]string{shipmentID}, plan.before...))
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightScope); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s remove artifact schemas: %w", shipmentID, err)
+	}
 
 	memberPreimages, err := manifestMemberPreimages(ctx, ws, plan.before)
 	if err != nil {
@@ -1204,6 +1208,13 @@ func MoveShipmentItem(
 	plan, err := planMove(ctx, ws, from, to, itemID, opts)
 	if err != nil {
 		return nil, err
+	}
+	preflightScope := uniqueNonEmptyStrings(append(
+		append([]string{fromShipmentID, toShipmentID}, plan.fromBefore...),
+		plan.toBefore...,
+	))
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightScope); err != nil {
+		return nil, fmt.Errorf("preflight shipment item %s move artifact schemas: %w", itemID, err)
 	}
 	memberPreimages, err := manifestMemberPreimages(ctx, ws, plan.fromBefore)
 	if err != nil {
