@@ -155,3 +155,27 @@ required by the governed protocol.
   mismatch is recorded through the task comment rather than bypassing the
   transition policy
 * Shipment execution is halted before `223.012-T`; no PR was created
+
+## Resumed 223.011 remediation
+
+* Started from Stage plan amendment `dd3901c2`.
+* Implementation commit:
+  `1f7103c4 fix(core): restore allocator exclusion for 223.011-T`
+* The concurrent-create contexts and hook barrier use 30 seconds.
+* The create lifecycle barrier and lifecycle-global wrapper defaults now use 30
+  seconds.
+* `CreateArtifact` holds the allocator through validation and publication and
+  now acquires lifecycle global before allocator in the required lock order.
+* Exact A11 tests passed, as did five race-enabled repetitions of the
+  concurrent create test.
+* One review round was completed at `1f7103c4`.
+* Outcome: `BLOCKED`; P0/P1/P2/P3 = `0/1/0/0`.
+* Remaining P1: direct `lockShipmentMembership` callers for the lifecycle
+  global sentinel still select the old default 3-second bound, including
+  claim, block, unblock, disposition, and recovery paths.
+* Exact clearing action: route global-sentinel acquisitions through the 30
+  second lifecycle helper, or select 30 seconds for that sentinel inside
+  `lockShipmentMembership`, without changing ordinary membership,
+  reconciliation, item-log, or gate waits.
+* Per the one-round instruction, no follow-on review fix was attempted.
+* Execution halted before `223.012-T`; no PR was created.
