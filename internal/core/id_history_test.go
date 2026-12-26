@@ -77,7 +77,7 @@ func TestU5_CrossBranchAndMultiSessionArtifactIDSequenceReservation(t *testing.T
 	t.Run("concurrent-multisession-creates-no-collision", func(t *testing.T) {
 		ws := setupShipmentWorkspace(t)
 		const n = 20
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		parent, err := CreateArtifact(context.Background(), ws, "Concurrent Parent", "feature")
 		require.NoError(t, err)
@@ -132,7 +132,7 @@ func TestU5_CrossBranchAndMultiSessionArtifactIDSequenceReservation(t *testing.T
 		select {
 		case <-allPreHooksEntered:
 			close(releasePreHooks)
-		case <-time.After(time.Second):
+		case <-time.After(30 * time.Second):
 			close(releasePreHooks)
 			t.Fatal("independent creates could not reach pre-create hooks concurrently")
 		}

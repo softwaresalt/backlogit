@@ -267,6 +267,81 @@ func TestU223A11_CreateReferenceJoinsAdoptionLifecycleBarrier(t *testing.T) {
 	assert.NotEqual(t, task.ID, rewrittenSource.Dependencies[0].ID)
 }
 
+func TestU223A11_CreateReferenceHoldsAllocatorAndLifecycleAfterReservation(t *testing.T) {
+	ws := setupShipmentWorkspace(t)
+	parent, err := CreateArtifact(t.Context(), ws, "allocator reservation parent", "feature")
+	require.NoError(t, err)
+	target, err := CreateArtifact(t.Context(), ws, "allocator reservation target", "task", WithParent(parent.ID))
+	require.NoError(t, err)
+
+	reservationRead := make(chan struct{})
+	releaseCreate := make(chan struct{})
+	var releaseCreateOnce sync.Once
+	t.Cleanup(func() { releaseCreateOnce.Do(func() { close(releaseCreate) }) })
+	createCtx := context.WithValue(t.Context(), shipmentOperationBeforeCreateContextKey{}, func(context.Context, string) error {
+		close(reservationRead)
+		<-releaseCreate
+		return nil
+	})
+
+	createDone := make(chan error, 1)
+	go func() {
+		_, createErr := CreateArtifact(
+			createCtx,
+			ws,
+			"allocator reservation source",
+			"task",
+			WithParent(parent.ID),
+			WithDependencies([]string{target.ID}),
+		)
+		createDone <- createErr
+	}()
+	<-reservationRead
+
+	globalAcquired := make(chan error, 1)
+	allocatorAcquired := make(chan error, 1)
+	go func() {
+		_, unlock, lockErr := lockShipmentLifecycleGlobal(t.Context(), ws)
+		if lockErr == nil {
+			lockErr = unlock()
+		}
+		globalAcquired <- lockErr
+	}()
+	go func() {
+		_, unlock, lockErr := acquireIDAllocatorLock(t.Context(), ws)
+		if lockErr == nil {
+			lockErr = unlock()
+		}
+		allocatorAcquired <- lockErr
+	}()
+
+	select {
+	case err := <-globalAcquired:
+		t.Fatalf("migration lifecycle lock interleaved after create reservation read: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	select {
+	case err := <-allocatorAcquired:
+		t.Fatalf("allocator was released after create reservation: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	releaseCreateOnce.Do(func() { close(releaseCreate) })
+	require.NoError(t, <-createDone)
+	select {
+	case lockErr := <-globalAcquired:
+		require.NoError(t, lockErr)
+	case <-time.After(lifecycleGlobalLockBoundedWait + 2*time.Second):
+		t.Fatal("migration lifecycle lock did not acquire after create release")
+	}
+	select {
+	case lockErr := <-allocatorAcquired:
+		require.NoError(t, lockErr)
+	case <-time.After(idAllocatorLockBoundedWait + 2*time.Second):
+		t.Fatal("allocator did not acquire after create release")
+	}
+}
+
 func TestU223A11_TwentyReferenceCreatesCompleteWithinThirtySeconds(t *testing.T) {
 	const createCount = 20
 

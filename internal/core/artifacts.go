@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/softwaresalt/backlogit/internal/atomicfile"
 	"github.com/softwaresalt/backlogit/internal/config"
@@ -42,8 +41,6 @@ type createOptions struct {
 	// scan across a bulk-create batch instead of scanning once per create.
 	canonicalCache *CanonicalCache
 }
-
-const createLifecycleBarrierBoundedWait = 30 * time.Second
 
 // WithParent sets the parent artifact ID.
 func WithParent(id string) Option {
@@ -185,6 +182,35 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		}
 	}
 
+	// Reference-bearing creates share the adoption barrier. Acquire it before
+	// the allocator and before the adoption-visible snapshot so nested callers
+	// that already hold the global use verified re-entry while every new holder
+	// follows lifecycle -> allocator -> C -> B lock order.
+	var releaseLifecycleLock func()
+	if createCarriesAdoptionVisibleReference(artifactType, o) {
+		lockedLifecycleCtx, unlockLifecycle, lockErr := lockShipmentLifecycleGlobalRawWithBoundedWait(
+			ctx,
+			ws,
+			"CreateArtifact",
+			lifecycleGlobalLockBoundedWait,
+		)
+		if lockErr != nil {
+			return nil, fmt.Errorf("create artifact %q: lock lifecycle global: %w", title, lockErr)
+		}
+		lifecycleUnlocked := false
+		releaseLifecycleLock = func() {
+			if lifecycleUnlocked {
+				return
+			}
+			lifecycleUnlocked = true
+			if err := unlockLifecycle(); err != nil {
+				slog.WarnContext(ctx, "release lifecycle lock after artifact create", "title", title, "error", err)
+			}
+		}
+		defer releaseLifecycleLock()
+		ctx = lockedLifecycleCtx
+	}
+
 	// Coalesce concurrent creates onto one monotonic workspace snapshot. Each
 	// successful create records its ID before later lock holders proceed.
 	usingWorkspaceCanonical := o.canonicalCache == nil && createCarriesAdoptionVisibleReference(artifactType, o)
@@ -265,15 +291,10 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		if !reservationNeedsRollback {
 			return
 		}
-		if err := unreserveIDSequences(ctx, ws, shipmentOperationID(ctx), []string{artifactID}); err != nil {
+		if err := unreserveIDSequences(lockedCtx, ws, shipmentOperationID(ctx), []string{artifactID}); err != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("rollback reserved artifact id %s: %w", artifactID, err))
 		}
 	}()
-	// Reservation makes the allocated ID durable before releasing the allocator.
-	// This lets the expensive validation and canonical scans run concurrently;
-	// the lifecycle barrier is needed only while the reference-bearing artifact
-	// becomes visible and while its SQLite projection is updated.
-	releaseAllocLock()
 
 	// 066.002-T: Single pre-write chokepoint guarding canonical ID uniqueness.
 	// The DB-backed allocators (NextID / NextTypedHierarchicalID) derive the next
@@ -519,36 +540,14 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		adoptionReferencePaths = paths
 	}
 
-	var releaseLifecycleLock func()
 	var releaseCreatedArtifactLock func()
 	if createCarriesAdoptionVisibleReference(artifactType, o) {
-		lockedLifecycleCtx, unlockLifecycle, lockErr := lockShipmentLifecycleGlobalRawWithBoundedWait(
-			ctx,
-			ws,
-			"CreateArtifact",
-			createLifecycleBarrierBoundedWait,
-		)
-		if lockErr != nil {
-			return nil, fmt.Errorf("create artifact %q: lock lifecycle global: %w", title, lockErr)
-		}
-		lifecycleUnlocked := false
-		releaseLifecycleLock = func() {
-			if lifecycleUnlocked {
-				return
-			}
-			lifecycleUnlocked = true
-			if err := unlockLifecycle(); err != nil {
-				slog.WarnContext(ctx, "release lifecycle lock after artifact create", "title", title, "error", err)
-			}
-		}
-		defer releaseLifecycleLock()
-
 		artifactLockPath, pathErr := artifactMutationLockPath(ws, artifact.ID)
 		if pathErr != nil {
 			return nil, fmt.Errorf("resolve created artifact mutation lock %s: %w", artifact.ID, pathErr)
 		}
 		artifactUnlock, artifactLockErr := lockTaskFileWithHeartbeat(
-			lockedLifecycleCtx,
+			lockedCtx,
 			artifactLockPath,
 			defaultGateLockBoundedWait,
 			defaultGateLockHeartbeat,
@@ -567,8 +566,7 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 			}
 		}
 		defer releaseCreatedArtifactLock()
-		ctx = lockedLifecycleCtx
-		lockedCtx = lockedLifecycleCtx
+		ctx = lockedCtx
 
 		// Adoption either precedes this barrier and changes the referenced IDs,
 		// or it follows and observes the newly visible artifact. Re-reading all

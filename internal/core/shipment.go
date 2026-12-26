@@ -281,7 +281,7 @@ func lockShipmentLifecycleGlobal(
 	ctx context.Context,
 	ws *Workspace,
 ) (context.Context, func() error, error) {
-	return lockShipmentLifecycleGlobalWithBoundedWait(ctx, ws, defaultGateLockBoundedWait)
+	return lockShipmentLifecycleGlobalWithBoundedWait(ctx, ws, lifecycleGlobalLockBoundedWait)
 }
 
 func lockShipmentLifecycleGlobalWithBoundedWait(
@@ -315,7 +315,7 @@ func lockShipmentLifecycleGlobalRaw(
 	ws *Workspace,
 	caller string,
 ) (context.Context, func() error, error) {
-	return lockShipmentLifecycleGlobalRawWithBoundedWait(ctx, ws, caller, defaultGateLockBoundedWait)
+	return lockShipmentLifecycleGlobalRawWithBoundedWait(ctx, ws, caller, lifecycleGlobalLockBoundedWait)
 }
 
 func lockShipmentLifecycleGlobalRawWithBoundedWait(

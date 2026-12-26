@@ -205,7 +205,7 @@ func TestP021ClaimSerialization_RepeatedMembershipAndGenericWritersContend(t *te
 				select {
 				case writerErr := <-result:
 					require.NoError(t, writerErr, "%s writer failed", name)
-				case <-time.After(defaultGateLockBoundedWait + 2*time.Second):
+				case <-time.After(lifecycleGlobalLockBoundedWait + 2*time.Second):
 					t.Fatalf("%s writer did not finish after global lock release", name)
 				}
 			}
@@ -270,7 +270,7 @@ func TestShipmentLifecycleBarrier_SingularTypedMemberWriterWaits(t *testing.T) {
 		if !completedWhileHeld {
 			select {
 			case writerErr = <-result:
-			case <-time.After(defaultGateLockBoundedWait + 2*time.Second):
+			case <-time.After(lifecycleGlobalLockBoundedWait + 2*time.Second):
 				t.Fatal("singular member writer did not finish after the lifecycle-global barrier was released")
 			}
 		}
@@ -462,14 +462,14 @@ func TestShipmentLifecycleLockOrder_ReconcileAndAddUseGlobalFirst(t *testing.T) 
 	if !reconcileCompletedWhileGated {
 		select {
 		case reconcileErr = <-reconcileResult:
-		case <-time.After(defaultGateLockBoundedWait + 5*time.Second):
+		case <-time.After(lifecycleGlobalLockBoundedWait + 5*time.Second):
 			t.Fatal("reconcile did not converge after the test released the item-log gate")
 		}
 	}
 	if !addCompletedWhileGated {
 		select {
 		case addErr = <-addResult:
-		case <-time.After(defaultGateLockBoundedWait + 5*time.Second):
+		case <-time.After(lifecycleGlobalLockBoundedWait + 5*time.Second):
 			t.Fatal("add did not converge after Reconcile released the membership gate and the test released the item-log gate")
 		}
 	}
