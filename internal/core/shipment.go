@@ -1531,7 +1531,11 @@ func lockArtifactMutations(ctx context.Context, ws *Workspace, ids []string) (co
 // lockShipmentMembership acquires the stable per-shipment advisory lock used
 // to serialize membership reads and writes across relocation.
 func lockShipmentMembership(ctx context.Context, ws *Workspace, shipmentID string) (unlock func() error, err error) {
-	return lockShipmentMembershipWithBoundedWait(ctx, ws, shipmentID, defaultGateLockBoundedWait)
+	boundedWait := defaultGateLockBoundedWait
+	if shipmentID == shipmentLifecycleGlobalLockID {
+		boundedWait = lifecycleGlobalLockBoundedWait
+	}
+	return lockShipmentMembershipWithBoundedWait(ctx, ws, shipmentID, boundedWait)
 }
 
 func lockShipmentMembershipWithBoundedWait(
