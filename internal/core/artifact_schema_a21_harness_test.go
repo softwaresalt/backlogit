@@ -1,10 +1,13 @@
 package core
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +30,103 @@ func TestU223A21_WorkspaceRequirementChangesGateWritesAfterOpen(t *testing.T) {
 	var rows int
 	require.NoError(t, ws.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM items").Scan(&rows))
 	assert.Zero(t, rows, "the refused create must allocate and persist nothing")
+}
+
+func TestU223A21_RequirementChangeWhileReferenceCreateWaitsForArtifactLock(t *testing.T) {
+	ws := setupShipmentWorkspace(t)
+	parent, err := CreateArtifact(t.Context(), ws, "A21 reference create parent", "feature")
+	require.NoError(t, err)
+	reservedBefore, err := readReservedSequenceIDs(ws)
+	require.NoError(t, err)
+
+	type lockAttempt struct {
+		artifactID string
+		unlock     func() error
+		err        error
+	}
+	blocker := make(chan lockAttempt, 1)
+	contended := make(chan struct{})
+	var contendedOnce sync.Once
+	createCtx := context.WithValue(
+		t.Context(),
+		shipmentOperationBeforeCreateContextKey{},
+		func(_ context.Context, artifactID string) error {
+			lockPath, pathErr := artifactMutationLockPath(ws, artifactID)
+			if pathErr != nil {
+				blocker <- lockAttempt{err: pathErr}
+				return pathErr
+			}
+			unlock, lockErr := lockTaskFile(lockPath)
+			blocker <- lockAttempt{artifactID: artifactID, unlock: unlock, err: lockErr}
+			return lockErr
+		},
+	)
+	createCtx = context.WithValue(
+		createCtx,
+		shipmentLifecycleGlobalLockHookContextKey{},
+		func(phase string) {
+			if phase == "contended" {
+				contendedOnce.Do(func() { close(contended) })
+			}
+		},
+	)
+
+	created := make(chan error, 1)
+	go func() {
+		_, createErr := CreateArtifact(
+			createCtx,
+			ws,
+			"A21 reference create waits",
+			"task",
+			WithParent(parent.ID),
+		)
+		created <- createErr
+	}()
+
+	held := <-blocker
+	require.NoError(t, held.err)
+	require.NotNil(t, held.unlock)
+	select {
+	case <-contended:
+	case <-time.After(time.Second):
+		t.Fatal("reference-bearing create did not wait for the artifact mutation lock")
+	}
+
+	require.NoError(t, os.WriteFile(
+		filepath.Join(workspaceStorageRoot(ws), config.ArtifactSchemaRecordFilename),
+		[]byte("contract_format: \"1\"\nartifact_schema: 2\n"),
+		0o600,
+	))
+	require.NoError(t, held.unlock())
+
+	select {
+	case err = <-created:
+		require.ErrorIs(t, err, blerrors.ErrWorkspaceSchemaUnsupported)
+	case <-time.After(2 * time.Second):
+		t.Fatal("reference-bearing create did not finish after artifact lock release")
+	}
+
+	reserved, err := readReservedSequenceIDs(ws)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, reservedBefore, reserved, "refused create must roll back its ID reservation")
+	var rows int
+	require.NoError(t, ws.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM items").Scan(&rows))
+	assert.Equal(t, 1, rows, "refused create must persist no artifact or index row")
+
+	artifactLockPath, err := artifactMutationLockPath(ws, held.artifactID)
+	require.NoError(t, err)
+	releaseArtifact, err := lockTaskFile(artifactLockPath)
+	require.NoError(t, err, "artifact mutation lock must be released on refusal")
+	require.NoError(t, releaseArtifact())
+
+	lifecycleLockPath := filepath.Join(
+		workspaceStorageRoot(ws),
+		shipmentMembershipLocksDirName,
+		shipmentLifecycleGlobalLockID,
+	)
+	releaseLifecycle, err := lockTaskFile(lifecycleLockPath)
+	require.NoError(t, err, "lifecycle lock must be released on refusal")
+	require.NoError(t, releaseLifecycle())
 }
 
 func TestU223A21_LifecycleSchemaRefusalPrecedesPendingRecovery(t *testing.T) {

@@ -563,6 +563,15 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		if artifactLockErr != nil {
 			return nil, fmt.Errorf("lock created artifact %s: %w", artifact.ID, artifactLockErr)
 		}
+		if gateErr := gateArtifactMutationWorkspaceRequirement(ws); gateErr != nil {
+			if unlockErr := artifactUnlock(); unlockErr != nil {
+				return nil, errors.Join(
+					gateErr,
+					fmt.Errorf("release created artifact mutation lock after workspace requirement refusal: %w", unlockErr),
+				)
+			}
+			return nil, fmt.Errorf("create artifact %q: %w", title, gateErr)
+		}
 		artifactUnlocked := false
 		releaseCreatedArtifactLock = func() {
 			if artifactUnlocked {
