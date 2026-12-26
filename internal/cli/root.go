@@ -315,7 +315,13 @@ func applyLogLevel(level string) {
 	slog.SetDefault(slog.New(h))
 }
 
-func writeBootstrapFileIfNotExistsInRoot(dstHandle *os.Root, dstDirAbs, relName string, data []byte) (bool, error) {
+var exclusiveBootstrapCreateAfterCreateHook func(string, *os.File) error
+
+func writeBootstrapFileIfNotExistsInRoot(
+	dstHandle *os.Root,
+	dstDirAbs, relName string,
+	data []byte,
+) (created bool, resultErr error) {
 	targetAbs := filepath.Join(dstDirAbs, relName)
 	info, statErr := dstHandle.Lstat(relName)
 	if statErr == nil {
@@ -329,13 +335,40 @@ func writeBootstrapFileIfNotExistsInRoot(dstHandle *os.Root, dstDirAbs, relName 
 	}
 
 	f, err := dstHandle.OpenFile(relName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		current, inspectErr := dstHandle.Lstat(relName)
+		if inspectErr != nil {
+			return false, fmt.Errorf("inspect concurrently created bootstrap target %s: %w", targetAbs, inspectErr)
+		}
+		isLink, linkErr := core.IsSymlinkOrReparsePoint(current, targetAbs)
+		if linkErr != nil || isLink || current.Mode()&os.ModeIrregular != 0 || !current.Mode().IsRegular() {
+			return false, fmt.Errorf("bootstrap target %s is redirected or not a regular file: %w",
+				targetAbs, corerrors.ErrValidation)
+		}
+		return false, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("create bootstrap target %s: %w", targetAbs, err)
 	}
 	fClosed := false
+	committed := false
+	var createdInfo os.FileInfo
 	defer func() {
-		if !fClosed {
-			_ = f.Close()
+		if committed {
+			return
+		}
+		if cleanupErr := cleanupBootstrapExclusiveCreate(
+			dstHandle,
+			targetAbs,
+			relName,
+			f,
+			createdInfo,
+			&fClosed,
+		); cleanupErr != nil {
+			resultErr = errors.Join(
+				resultErr,
+				fmt.Errorf("clean up incomplete bootstrap target %s: %w", targetAbs, cleanupErr),
+			)
 		}
 	}()
 	openedStat, err := f.Stat()
@@ -345,6 +378,12 @@ func writeBootstrapFileIfNotExistsInRoot(dstHandle *os.Root, dstDirAbs, relName 
 	lstatStat, err := dstHandle.Lstat(relName)
 	if err != nil || !os.SameFile(openedStat, lstatStat) {
 		return false, fmt.Errorf("bootstrap target %s identity changed after open: %w", targetAbs, corerrors.ErrValidation)
+	}
+	createdInfo = openedStat
+	if exclusiveBootstrapCreateAfterCreateHook != nil {
+		if err := exclusiveBootstrapCreateAfterCreateHook(targetAbs, f); err != nil {
+			return false, fmt.Errorf("after bootstrap exclusive create hook: %w", err)
+		}
 	}
 	written := 0
 	for written < len(data) {
@@ -364,7 +403,50 @@ func writeBootstrapFileIfNotExistsInRoot(dstHandle *os.Root, dstDirAbs, relName 
 	if err := f.Close(); err != nil {
 		return false, fmt.Errorf("close bootstrap target %s: %w", targetAbs, err)
 	}
+	committed = true
 	return true, nil
+}
+
+func cleanupBootstrapExclusiveCreate(
+	dstHandle *os.Root,
+	targetAbs, relName string,
+	file *os.File,
+	createdInfo os.FileInfo,
+	closed *bool,
+) error {
+	var identityErr error
+	if createdInfo == nil {
+		info, err := file.Stat()
+		if err != nil {
+			identityErr = fmt.Errorf("identify incomplete target: %w", err)
+		} else {
+			createdInfo = info
+		}
+	}
+	var closeErr error
+	if !*closed {
+		*closed = true
+		if err := file.Close(); err != nil {
+			closeErr = fmt.Errorf("close incomplete target: %w", err)
+		}
+	}
+	if identityErr != nil {
+		return errors.Join(identityErr, closeErr)
+	}
+	current, statErr := dstHandle.Lstat(relName)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return closeErr
+	}
+	if statErr != nil {
+		return errors.Join(closeErr, fmt.Errorf("inspect incomplete target %s: %w", targetAbs, statErr))
+	}
+	if !os.SameFile(createdInfo, current) {
+		return closeErr
+	}
+	if err := dstHandle.Remove(relName); err != nil {
+		return errors.Join(closeErr, fmt.Errorf("remove incomplete target %s: %w", targetAbs, err))
+	}
+	return closeErr
 }
 
 func writeWorkspaceBootstrapDefaults(wsRoot, storageHandle *os.Root, cleanRoot, storageDirName string) error {
@@ -501,13 +583,19 @@ func writeWorkspaceBootstrapDefaults(wsRoot, storageHandle *os.Root, cleanRoot, 
 		if !ok {
 			return fmt.Errorf("missing rendered default %s", config.ArtifactSchemaRecordFilename)
 		}
-		if _, err := writeBootstrapFileIfNotExistsInRoot(
+		created, err := writeBootstrapFileIfNotExistsInRoot(
 			storageHandle,
 			storageAbs,
 			config.ArtifactSchemaRecordFilename,
 			data,
-		); err != nil {
+		)
+		if err != nil {
 			return err
+		}
+		if !created {
+			if _, err := config.ReadWorkspaceSchemaRequirementLenient(storageAbs); err != nil {
+				return fmt.Errorf("validate existing artifact schema requirement for new config: %w", err)
+			}
 		}
 	}
 

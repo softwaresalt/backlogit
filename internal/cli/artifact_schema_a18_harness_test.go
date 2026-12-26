@@ -93,7 +93,7 @@ func TestU223A18_InitPreservesPreexistingRequirement(t *testing.T) {
 	storage := filepath.Join(root, ".backlog")
 	require.NoError(t, os.Mkdir(storage, 0o755))
 	recordPath := filepath.Join(storage, config.ArtifactSchemaRecordFilename)
-	custom := []byte("contract_format: \"1\"\nartifact_schema: 99\ncustom: retained\n")
+	custom := []byte("contract_format: \"1\"\nartifact_schema: 99\n")
 	require.NoError(t, os.WriteFile(recordPath, custom, 0o600))
 
 	command := NewRootCommand()
@@ -106,6 +106,64 @@ func TestU223A18_InitPreservesPreexistingRequirement(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, custom, after, "bootstrap must never overwrite an existing requirement")
 	assert.FileExists(t, filepath.Join(storage, "config.yaml"))
+}
+
+func TestU223A18_InitAndInstallRetryRejectsInvalidExistingRequirement(t *testing.T) {
+	for _, commandName := range []string{"init", "install"} {
+		t.Run(commandName, func(t *testing.T) {
+			root := t.TempDir()
+			storage := filepath.Join(root, ".backlog")
+			require.NoError(t, os.Mkdir(storage, 0o755))
+			invalid := []byte("not a requirement record\n")
+			markerPath := filepath.Join(storage, config.ArtifactSchemaPublicationMarkerFilename)
+			recordPath := filepath.Join(storage, config.ArtifactSchemaRecordFilename)
+			require.NoError(t, os.WriteFile(markerPath, nil, 0o644))
+			require.NoError(t, os.WriteFile(recordPath, invalid, 0o644))
+
+			command := NewRootCommand()
+			command.SetOut(new(bytes.Buffer))
+			command.SetErr(new(bytes.Buffer))
+			command.SetArgs([]string{commandName, "--cwd", root})
+			require.Error(t, command.Execute())
+			after, err := os.ReadFile(recordPath)
+			require.NoError(t, err)
+			assert.Equal(t, invalid, after, "retry must not accept or replace invalid existing bytes")
+			assert.FileExists(t, markerPath, "failed repair must remain pending")
+			assert.NoFileExists(t, filepath.Join(storage, "config.yaml"))
+		})
+	}
+}
+
+func TestU223A18_InitAfterCreateFailureOnlyCleansCreatedRecord(t *testing.T) {
+	root := t.TempDir()
+	storage := filepath.Join(root, ".backlog")
+	require.NoError(t, os.Mkdir(storage, 0o755))
+	markerPath := filepath.Join(storage, config.ArtifactSchemaPublicationMarkerFilename)
+	recordPath := filepath.Join(storage, config.ArtifactSchemaRecordFilename)
+	replacement := []byte("preexisting replacement\n")
+	require.NoError(t, os.WriteFile(markerPath, nil, 0o644))
+	originalHook := exclusiveBootstrapCreateAfterCreateHook
+	t.Cleanup(func() { exclusiveBootstrapCreateAfterCreateHook = originalHook })
+	exclusiveBootstrapCreateAfterCreateHook = func(path string, file *os.File) error {
+		if path != recordPath {
+			return nil
+		}
+		require.NoError(t, file.Close())
+		require.NoError(t, os.Remove(path))
+		require.NoError(t, os.WriteFile(path, replacement, 0o600))
+		return os.ErrInvalid
+	}
+
+	command := NewRootCommand()
+	command.SetOut(new(bytes.Buffer))
+	command.SetErr(new(bytes.Buffer))
+	command.SetArgs([]string{"init", "--cwd", root})
+	require.Error(t, command.Execute())
+	after, err := os.ReadFile(recordPath)
+	require.NoError(t, err)
+	assert.Equal(t, replacement, after, "cleanup must not remove a replacement at the created path")
+	assert.FileExists(t, markerPath)
+	assert.NoFileExists(t, filepath.Join(storage, "config.yaml"))
 }
 
 func snapshotA18WorkspaceFiles(t *testing.T, root string) map[string]string {

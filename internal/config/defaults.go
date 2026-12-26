@@ -12,6 +12,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+var exclusiveCreateAfterCreateHook func(string, *os.File) error
+
 // defaultHeaderDef returns the default HeaderDefConfig for a new workspace.
 func defaultHeaderDef() *HeaderDefConfig {
 	statusField := &FieldDef{
@@ -547,11 +549,17 @@ func WriteDefaults(workspacePath string) error {
 		if marshalErr != nil {
 			return fmt.Errorf("marshal artifact schema requirement: %w", marshalErr)
 		}
-		if _, err := writeFileIfNotExistsWithResult(
+		created, err := writeFileIfNotExistsWithResult(
 			filepath.Join(workspacePath, ArtifactSchemaRecordFilename),
 			recordData,
-		); err != nil {
+		)
+		if err != nil {
 			return fmt.Errorf("create artifact schema requirement for new config: %w", err)
+		}
+		if !created {
+			if _, err := ReadWorkspaceSchemaRequirementLenient(workspacePath); err != nil {
+				return fmt.Errorf("validate existing artifact schema requirement for new config: %w", err)
+			}
 		}
 	}
 	_, err = writeFileIfNotExistsWithResult(configPath, cfgData)
@@ -654,7 +662,7 @@ func writeFileIfNotExists(path string, data []byte) error {
 	return err
 }
 
-func writeFileIfNotExistsWithResult(path string, data []byte) (bool, error) {
+func writeFileIfNotExistsWithResult(path string, data []byte) (created bool, resultErr error) {
 	if info, err := os.Stat(path); err == nil {
 		if !info.Mode().IsRegular() {
 			return false, fmt.Errorf("existing target is not a regular file")
@@ -665,6 +673,13 @@ func writeFileIfNotExistsWithResult(path string, data []byte) (bool, error) {
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, os.ErrExist) {
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			return false, fmt.Errorf("inspect concurrently created target: %w", statErr)
+		}
+		if !info.Mode().IsRegular() {
+			return false, fmt.Errorf("existing target is not a regular file")
+		}
 		return false, nil
 	}
 	if err != nil {
@@ -672,16 +687,35 @@ func writeFileIfNotExistsWithResult(path string, data []byte) (bool, error) {
 	}
 	closed := false
 	committed := false
+	var createdInfo os.FileInfo
 	defer func() {
-		if !closed {
-			// Best-effort cleanup after a prior write failure.
-			_ = file.Close()
+		if committed {
+			return
 		}
-		if !committed {
-			// A failed exclusive create is not a published file and must be retryable.
-			_ = os.Remove(path)
+		if err := cleanupExclusiveCreate(path, file, createdInfo, &closed); err != nil {
+			resultErr = errors.Join(
+				resultErr,
+				fmt.Errorf("clean up incomplete exclusive create: %w", err),
+			)
 		}
 	}()
+	openedInfo, err := file.Stat()
+	if err != nil {
+		return false, fmt.Errorf("stat newly created file: %w", err)
+	}
+	createdInfo = openedInfo
+	pathInfo, err := os.Lstat(path)
+	if err != nil {
+		return false, fmt.Errorf("stat newly created path: %w", err)
+	}
+	if !os.SameFile(openedInfo, pathInfo) {
+		return false, fmt.Errorf("newly created path changed identity")
+	}
+	if exclusiveCreateAfterCreateHook != nil {
+		if err := exclusiveCreateAfterCreateHook(path, file); err != nil {
+			return false, fmt.Errorf("after exclusive create hook: %w", err)
+		}
+	}
 	written := 0
 	for written < len(data) {
 		n, err := file.Write(data[written:])
@@ -702,4 +736,40 @@ func writeFileIfNotExistsWithResult(path string, data []byte) (bool, error) {
 	}
 	committed = true
 	return true, nil
+}
+
+func cleanupExclusiveCreate(path string, file *os.File, createdInfo os.FileInfo, closed *bool) error {
+	var identityErr error
+	if createdInfo == nil {
+		info, err := file.Stat()
+		if err != nil {
+			identityErr = fmt.Errorf("identify incomplete exclusive create: %w", err)
+		} else {
+			createdInfo = info
+		}
+	}
+	var closeErr error
+	if !*closed {
+		*closed = true
+		if err := file.Close(); err != nil {
+			closeErr = fmt.Errorf("close incomplete exclusive create: %w", err)
+		}
+	}
+	if identityErr != nil {
+		return errors.Join(identityErr, closeErr)
+	}
+	pathInfo, statErr := os.Lstat(path)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return closeErr
+	}
+	if statErr != nil {
+		return errors.Join(closeErr, fmt.Errorf("inspect incomplete exclusive create: %w", statErr))
+	}
+	if !os.SameFile(createdInfo, pathInfo) {
+		return closeErr
+	}
+	if err := os.Remove(path); err != nil {
+		return errors.Join(closeErr, fmt.Errorf("remove incomplete exclusive create: %w", err))
+	}
+	return closeErr
 }
