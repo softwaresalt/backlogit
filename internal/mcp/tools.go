@@ -1092,13 +1092,15 @@ func (s *Server) handleUpdateItem(ctx context.Context, request mcplib.CallToolRe
 		return toolResultJSON(artifact)
 	}
 
-	// Skip UpdateArtifactWithGate when the only mutation is a commit association;
-	// calling it with an empty updates map would bump updated_at and fire hooks spuriously.
+	// Empty field updates do not need the gated artifact mutation path. In
+	// particular, section-only updates must delegate solely to the governed
+	// section writer so they match the CLI and template surfaces: no empty
+	// update hooks, events, or duplicate frontmatter mutations.
 	var (
 		artifact *models.Artifact
 		outcome  *core.GateOutcome
 	)
-	if len(updates) > 0 || sections != nil {
+	if len(updates) > 0 {
 		requested, _ := updates["status"].(string)
 		var updErr error
 		artifact, outcome, updErr = core.UpdateArtifactWithGate(ctx, s.Workspace, id, updates, core.TransitionOptions{})
@@ -1108,14 +1110,13 @@ func (s *Server) handleUpdateItem(ctx context.Context, request mcplib.CallToolRe
 			}
 			return domainError("update artifact", updErr), nil
 		}
-		// Write section content when provided. UpdateArtifact already wrote the
-		// frontmatter and upserted the DB with the prior body; writeSectionsToFile
-		// rewrites the body and re-upserts so the DB/FTS reflect the new section content.
-		if sections != nil {
-			if writeErr := writeSectionsToFile(ctx, s.Workspace, artifact, sections); writeErr != nil {
-				return InternalError(fmt.Sprintf("write sections: %v", writeErr)), nil
-			}
+	}
+	if sections != nil {
+		updated, writeErr := core.WriteArtifactSections(ctx, s.Workspace, id, sections)
+		if writeErr != nil {
+			return InternalError(fmt.Sprintf("write sections: %v", writeErr)), nil
 		}
+		artifact = updated
 	}
 	// Route commit association through governed-operation core (F6/U3).
 	// message and author are unavailable in update_item; empty strings documented in governed-operation-parity.md.
