@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // scanCanonicalArtifactsFn is the package-level seam through which both the
 // per-call CreateArtifact uniqueness guard and NewCanonicalCache reach the
@@ -88,4 +91,35 @@ func (c *CanonicalCache) record(id, path string) {
 // per create. Omit it for single interactive creates.
 func WithCanonicalCache(c *CanonicalCache) Option {
 	return func(o *createOptions) { o.canonicalCache = c }
+}
+
+func createPreflightSnapshot(ctx context.Context, ws *Workspace, seedCanonical bool) ([]string, *CanonicalCache, error) {
+	ws.createScanMu.Lock()
+	defer ws.createScanMu.Unlock()
+
+	if !ws.createHistorySeeded {
+		ids, err := historicalIDsFromDiskContext(ctx, ws)
+		if err != nil {
+			return nil, nil, fmt.Errorf("scan historical artifact ids: %w", err)
+		}
+		ws.createHistoricalIDs = ids
+		ws.createHistorySeeded = true
+	}
+	if seedCanonical && ws.createCanonical == nil {
+		cache, err := NewCanonicalCache(ws)
+		if err != nil {
+			return nil, nil, err
+		}
+		ws.createCanonical = cache
+	}
+	return append([]string(nil), ws.createHistoricalIDs...), ws.createCanonical, nil
+}
+
+func recordCreateInSnapshot(ws *Workspace, id, path string) {
+	ws.createScanMu.Lock()
+	defer ws.createScanMu.Unlock()
+	ws.createHistoricalIDs = append(ws.createHistoricalIDs, id)
+	if ws.createCanonical != nil {
+		ws.createCanonical.record(id, path)
+	}
 }

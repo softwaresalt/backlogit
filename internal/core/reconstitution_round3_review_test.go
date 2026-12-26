@@ -280,9 +280,9 @@ func TestRound3ReconstituteRejectsNewSnapshotOwner(t *testing.T) {
 	fx.ws.HookRunner = hooks.NewHookRunner()
 	fx.ws.HookRunner.Register(hooks.HookAdoptItem, hooks.PhasePre, hooks.HookRegistration{
 		Name: "round3-late-reference",
-		Fn: func(context.Context, hooks.HookContext) error {
+		Fn: func(hookCtx context.Context, _ hooks.HookContext) error {
 			called = true
-			return AddArtifactLink(ctx, fx.ws, other.ID, fx.tasks[0].ID, "related_to")
+			return AddArtifactLink(hookCtx, fx.ws, other.ID, fx.tasks[0].ID, "related_to")
 		},
 	})
 	_, err = ReconstituteShipments(ctx, fx.ws, ReconstituteOptions{PlanYAML: fx.splitPlanYAML()})

@@ -74,6 +74,13 @@ type Workspace struct {
 	// verdicts for complete, ungrafted repositories.
 	ancestryMu    sync.Mutex
 	ancestryCache map[string]bool
+	// createScanMu guards the monotonic ID/canonical scan cache shared by
+	// concurrent creates. Created artifacts are added to both caches; IDs are
+	// never removed, so the snapshots remain safe for duplicate detection.
+	createScanMu        sync.Mutex
+	createCanonical     *CanonicalCache
+	createHistoricalIDs []string
+	createHistorySeeded bool
 	// webhookNotifier is stored for shutdown draining. Unexported.
 	webhookNotifier interface{ Shutdown(context.Context) error }
 }

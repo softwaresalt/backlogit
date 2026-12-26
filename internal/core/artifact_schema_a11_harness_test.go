@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/softwaresalt/backlogit/internal/db"
 	"github.com/softwaresalt/backlogit/internal/models"
 )
 
@@ -263,6 +265,99 @@ func TestU223A11_CreateReferenceJoinsAdoptionLifecycleBarrier(t *testing.T) {
 	require.Len(t, rewrittenSource.Dependencies, 1)
 	assert.Equal(t, adopted.newID, rewrittenSource.Dependencies[0].ID)
 	assert.NotEqual(t, task.ID, rewrittenSource.Dependencies[0].ID)
+}
+
+func TestU223A11_TwentyReferenceCreatesCompleteWithinThreeSeconds(t *testing.T) {
+	const createCount = 20
+
+	ws := setupShipmentWorkspace(t)
+	parent, err := CreateArtifact(t.Context(), ws, "reference create parent", "feature")
+	require.NoError(t, err)
+	target, err := CreateArtifact(t.Context(), ws, "reference create target", "task", WithParent(parent.ID))
+	require.NoError(t, err)
+
+	results := make(chan error, createCount)
+	start := make(chan struct{})
+	for index := range createCount {
+		go func() {
+			<-start
+			_, createErr := CreateArtifact(
+				t.Context(),
+				ws,
+				fmt.Sprintf("reference create %02d", index),
+				"task",
+				WithParent(parent.ID),
+				WithDependencies([]string{target.ID}),
+			)
+			results <- createErr
+		}()
+	}
+	close(start)
+
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	for completed := range createCount {
+		select {
+		case createErr := <-results:
+			require.NoError(t, createErr, "reference create %d", completed)
+		case <-timeout.C:
+			t.Fatalf("only %d of %d reference-bearing creates completed within 3s", completed, createCount)
+		}
+	}
+}
+
+func TestU223A11_RemoveDBOnlyLinkSerializesWithConcurrentAdd(t *testing.T) {
+	ws := setupShipmentWorkspace(t)
+	source, err := CreateArtifact(t.Context(), ws, "remove add race source", "feature")
+	require.NoError(t, err)
+	target, err := CreateArtifact(t.Context(), ws, "remove add race target", "feature")
+	require.NoError(t, err)
+	require.NoError(t, db.AddLink(t.Context(), ws.DB, source.ID, target.ID, "informs"))
+
+	addLocked := make(chan struct{})
+	releaseAdd := make(chan struct{})
+	previousHook := artifactMutationLockBarrierHook
+	var pauseOnce sync.Once
+	artifactMutationLockBarrierHook = func(id string) {
+		if id != source.ID {
+			return
+		}
+		pauseOnce.Do(func() {
+			close(addLocked)
+			<-releaseAdd
+		})
+	}
+	t.Cleanup(func() {
+		artifactMutationLockBarrierHook = previousHook
+	})
+
+	addDone := make(chan error, 1)
+	go func() {
+		addDone <- AddArtifactLink(t.Context(), ws, source.ID, target.ID, "informs")
+	}()
+	<-addLocked
+
+	removeDone := make(chan error, 1)
+	go func() {
+		removeDone <- RemoveArtifactLink(t.Context(), ws, source.ID, target.ID, "informs")
+	}()
+
+	select {
+	case removeErr := <-removeDone:
+		t.Fatalf("DB-only removal bypassed add artifact lock: %v", removeErr)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(releaseAdd)
+	require.NoError(t, <-addDone)
+	require.NoError(t, <-removeDone)
+
+	artifact, err := findArtifact(t.Context(), ws, source.ID)
+	require.NoError(t, err)
+	assert.Empty(t, artifact.Links)
+	links, err := db.GetLinks(t.Context(), ws.DB, source.ID)
+	require.NoError(t, err)
+	assert.Empty(t, links)
 }
 
 func installPreLockMutationBarrier(t *testing.T, targetID string, mutate func()) {

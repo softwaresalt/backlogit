@@ -118,7 +118,7 @@ func TestU172_RemoveArtifactLinkPreservesDBOnlyPolicyAndNoOpBranch(t *testing.T)
 		assert.False(t, strings.Contains(string(data), dbOnlyTarget.ID), "database-only link must not be merged into Markdown")
 	})
 
-	t.Run("early database-only branch stays unguarded", func(t *testing.T) {
+	t.Run("database-only branch joins artifact mutation guard", func(t *testing.T) {
 		ws := setupShipmentWorkspace(t)
 		source, err := CreateArtifact(ctx, ws, "early branch source", "feature")
 		require.NoError(t, err)
@@ -132,7 +132,7 @@ func TestU172_RemoveArtifactLinkPreservesDBOnlyPolicyAndNoOpBranch(t *testing.T)
 
 		require.NoError(t, RemoveArtifactLink(ctx, ws, source.ID, target.ID, "informs"))
 
-		assert.False(t, called, "early db-only removal must not enter guarded persist")
+		assert.True(t, called, "db-only removal must enter the artifact mutation guard")
 		links, err := db.GetLinks(ctx, ws.DB, source.ID)
 		require.NoError(t, err)
 		assert.Empty(t, links)
