@@ -110,6 +110,9 @@ func ClaimShipment(ctx context.Context, ws *Workspace, shipmentID string) (*mode
 	if current.Status != models.StatusQueued || !slices.Equal(NormalizeShipmentItems(current), memberIDs) {
 		return nil, fmt.Errorf("shipment %s changed while acquiring claim locks: %w", shipmentID, blerrors.ErrShipmentConflict)
 	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s claim artifact schemas: %w", shipmentID, err)
+	}
 
 	if err := requireShipmentPredecessorsShipped(lockedCtx, ws, current); err != nil {
 		return nil, err
@@ -535,6 +538,10 @@ func ShipShipment(ctx context.Context, ws *Workspace, shipmentID string, commit 
 	if shipment.Status != models.StatusActive {
 		return nil, fmt.Errorf("ship shipment %s: %w", shipmentID, blerrors.ErrShipmentConflict)
 	}
+	explicitPreflightScope := append([]string{shipmentID}, NormalizeShipmentItems(shipment)...)
+	if err := preflightArtifactSchemaScope(ctx, ws, explicitPreflightScope); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s ship artifact schemas: %w", shipmentID, err)
+	}
 	ctx = withShipmentOperation(ctx, shipmentID)
 
 	// Fire pre-ship hooks (top-level).
@@ -626,6 +633,9 @@ func ShipShipment(ctx context.Context, ws *Workspace, shipmentID string, commit 
 		if scopeErr != nil {
 			return fmt.Errorf("resolve release scope: %w", scopeErr)
 		}
+		if err := preflightArtifactSchemaScope(ctx, ws, append([]string{shipmentID}, releaseScope...)); err != nil {
+			return fmt.Errorf("preflight release scope artifact schemas: %w", err)
+		}
 
 		// Two-level shipment gate (082-F ST4.2): validate member-task gate
 		// evidence and run a shipment-level autoharness gate check over the
@@ -675,6 +685,9 @@ func ShipShipment(ctx context.Context, ws *Workspace, shipmentID string, commit 
 		ctx, releaseArtifactLocks, artifactLockErr = lockArtifactMutations(ctx, ws, rollbackIDs)
 		if artifactLockErr != nil {
 			return fmt.Errorf("lock release scope artifacts: %w", artifactLockErr)
+		}
+		if err := preflightArtifactSchemaScope(ctx, ws, rollbackIDs); err != nil {
+			return fmt.Errorf("preflight locked release scope artifact schemas: %w", err)
 		}
 		scopedCtx := context.WithValue(ctx, shipmentMemberCascadeBoundaryContextKey{}, explicitScopeSet)
 		// Re-run the completion gate after acquiring the artifact locks so no

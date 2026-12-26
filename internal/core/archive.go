@@ -535,24 +535,7 @@ func lockArchiveGovernance(
 }
 
 func validateArchiveArtifactSchemaScope(ctx context.Context, ws *Workspace, scopeIDs []string) error {
-	for _, itemID := range scopeIDs {
-		artifactPath, err := FindArtifactPath(ctx, ws, itemID)
-		if err != nil {
-			return fmt.Errorf("find archive schema preflight target %s: %w", itemID, err)
-		}
-		raw, err := os.ReadFile(artifactPath)
-		if err != nil {
-			return fmt.Errorf("read archive schema preflight target %s: %w", itemID, err)
-		}
-		frontmatter, _, err := models.ParseFrontmatter(string(raw))
-		if err != nil {
-			return fmt.Errorf("parse archive schema preflight target %s: %w", itemID, err)
-		}
-		if err := validateArtifactSchemaStamp(frontmatter); err != nil {
-			return fmt.Errorf("validate archive schema for %s: %w", itemID, err)
-		}
-	}
-	return nil
+	return preflightArtifactSchemaScope(ctx, ws, scopeIDs)
 }
 
 func validateArtifactSchemaStamp(frontmatter map[string]any) error {
@@ -1605,7 +1588,7 @@ func AutoArchive(ctx context.Context, database *sql.DB, ws *Workspace, policy *A
 		terminalSet[s] = true
 	}
 
-	count := 0
+	eligibleIDs := make([]string, 0, len(items))
 	for _, item := range items {
 		if !terminalSet[string(item.Status)] {
 			continue
@@ -1613,7 +1596,15 @@ func AutoArchive(ctx context.Context, database *sql.DB, ws *Workspace, policy *A
 		if item.UpdatedAt.After(threshold) {
 			continue
 		}
-		if _, archiveErr := ArchiveItem(ctx, database, ws, item.ID); archiveErr != nil {
+		eligibleIDs = append(eligibleIDs, item.ID)
+	}
+	if err := preflightArtifactSchemaScope(ctx, ws, eligibleIDs); err != nil {
+		return 0, fmt.Errorf("preflight auto-archive artifact schemas: %w", err)
+	}
+
+	count := 0
+	for _, itemID := range eligibleIDs {
+		if _, archiveErr := ArchiveItem(ctx, database, ws, itemID); archiveErr != nil {
 			continue
 		}
 		count++
