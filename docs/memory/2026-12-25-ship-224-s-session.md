@@ -179,3 +179,14 @@ required by the governed protocol.
   reconciliation, item-log, or gate waits.
 * Per the one-round instruction, no follow-on review fix was attempted.
 * Execution halted before `223.012-T`; no PR was created.
+
+## 223.011 final readiness
+
+* Final implementation commit:
+  `35fdbe05bba2ff45c0918f9efcc2c274e32ed059`
+* Lifecycle-global default and sentinel acquisition now use 30 seconds.
+* Ordinary membership, gate, reconcile, and item-log waits remain unchanged.
+* Allocator remains held through create gate and publication.
+* Final review: `READY`, P0/P1/P2/P3 = `0/0/0/0`
+* Five race-enabled concurrent-create repetitions passed with an explicit
+  five-minute test timeout.
