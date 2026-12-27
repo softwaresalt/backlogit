@@ -839,6 +839,12 @@ func (s *Server) handleDeleteItem(ctx context.Context, request mcplib.CallToolRe
 		return ValidationFailed("id is required"), nil
 	}
 	if err := core.DeleteArtifact(ctx, s.Workspace, id); err != nil {
+		if errors.Is(err, backlogiterrors.ErrWorkspaceSchemaUnsupported) {
+			if refused := s.workspaceSchemaRefusal("backlogit_delete_item"); refused != nil {
+				return refused, nil
+			}
+			return WorkspaceSchemaInvalid(err), nil
+		}
 		return domainError("delete item", err), nil
 	}
 	return mcplib.NewToolResultText(`{"ok":true}`), nil

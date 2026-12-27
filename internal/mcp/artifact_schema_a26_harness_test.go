@@ -166,10 +166,11 @@ func TestU223A26_UnlockedWritersWaitForLifecycleThenGateRequirement(t *testing.T
 
 			if got.result != nil {
 				require.True(t, got.result.IsError, "MCP writer must refuse the changed requirement")
-				assert.Contains(
+				require.JSONEq(
 					t,
+					resultText(t, WorkspaceSchemaUnsupported(2)),
 					resultText(t, got.result),
-					"workspace artifact schema requirement is invalid or unsupported",
+					"late MCP refusal must match the admission workspace-schema response exactly",
 				)
 			} else {
 				require.ErrorIs(t, got.err, blerrors.ErrWorkspaceSchemaUnsupported)

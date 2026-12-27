@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -27,7 +28,7 @@ type migrationStateEntry struct {
 // to the flat .backlogit/queue/ structure.
 // When dryRun is true, no files are moved but the report reflects what would happen.
 func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, error) {
-	lockedCtx, unlock, err := LockArtifactMutationLifecycle(context.Background(), ws)
+	lockedCtx, unlock, err := lockQueueLayoutMigrationLifecycle(context.Background(), ws, dryRun)
 	if err != nil {
 		return nil, fmt.Errorf("lock lifecycle for queue layout migration: %w", err)
 	}
@@ -96,6 +97,32 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 	}
 
 	return report, nil
+}
+
+func lockQueueLayoutMigrationLifecycle(
+	ctx context.Context,
+	ws *Workspace,
+	readOnly bool,
+) (context.Context, func() error, error) {
+	if !readOnly {
+		return LockArtifactMutationLifecycle(ctx, ws)
+	}
+
+	lockedCtx, unlock, err := lockShipmentLifecycleGlobalRaw(
+		ctx,
+		ws,
+		"MigrateFlatToHierarchicalDryRun",
+	)
+	if err != nil {
+		return ctx, nil, err
+	}
+	if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+		if unlockErr := unlock(); unlockErr != nil {
+			return ctx, nil, fmt.Errorf("release lifecycle lock after schema refusal: %w", errors.Join(err, unlockErr))
+		}
+		return ctx, nil, err
+	}
+	return lockedCtx, unlock, nil
 }
 
 // RollbackMigration reverses a previous migration using the state file
