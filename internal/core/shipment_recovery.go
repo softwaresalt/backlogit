@@ -1306,6 +1306,14 @@ func NormalizeBlockedShipment(
 	snapshotRef string,
 	actor string,
 ) (*models.Artifact, error) {
+	shipment, err := findArtifact(ctx, ws, shipmentID)
+	if err != nil {
+		return nil, fmt.Errorf("load shipment %s for normalization preflight: %w", shipmentID, err)
+	}
+	preflightIDs := append([]string{shipmentID}, NormalizeShipmentItems(shipment)...)
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s normalization artifact schemas: %w", shipmentID, err)
+	}
 	return normalizeBlockedShipment(ctx, ws, shipmentID, snapshotRef, actor, true)
 }
 
@@ -1321,6 +1329,15 @@ func NormalizeBlockedShipmentForRecovery(
 	snapshotRef string,
 	actor string,
 ) (*models.Artifact, error) {
+	shipment, err := findArtifact(ctx, ws, shipmentID)
+	if err != nil {
+		return nil, fmt.Errorf("load shipment %s for recovery normalization preflight: %w", shipmentID, err)
+	}
+	preflightIDs := append([]string{shipmentID}, NormalizeShipmentItems(shipment)...)
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s recovery normalization artifact schemas: %w",
+			shipmentID, err)
+	}
 	return normalizeBlockedShipment(ctx, ws, shipmentID, snapshotRef, actor, false)
 }
 
@@ -1394,6 +1411,10 @@ func normalizeBlockedShipment(
 	if shipment.Status != models.StatusBlocked || !slices.Equal(NormalizeShipmentItems(shipment), memberIDs) {
 		return nil, fmt.Errorf("shipment %s changed while acquiring normalization locks: %w",
 			shipmentID, blerrors.ErrShipmentConflict)
+	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s normalization artifact schemas: %w",
+			shipmentID, err)
 	}
 	if err := refusePendingShipmentAggregateJournal(ws, shipmentID, memberIDs); err != nil {
 		return nil, err

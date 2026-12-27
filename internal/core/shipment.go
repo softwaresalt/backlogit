@@ -3161,16 +3161,10 @@ func recoverPendingShipmentOperations(ctx context.Context, ws *Workspace) error 
 	for _, record := range records {
 		if record.kind == shipmentLifecycleJournalKind {
 			journal := record.lifecycle
-			if journal.Phase == shipmentOperationPhaseCommitted &&
+			committedCleanup := journal.Phase == shipmentOperationPhaseCommitted &&
 				(isShipmentManifestOperation(journal.Operation) || journal.Operation == shipmentOperationReconstitute || isCustodyOperation(journal.Operation)) &&
-				(currentOperationID == "" || journal.CorrelationID != currentOperationID) {
-				// A completed remove_item / move_item / custody operation whose
-				// cleanup was interrupted: finalize without touching preimages.
-				// A committed custody journal is never rolled back.
-				removeShipmentOperationJournal(ctx, ws, record.path)
-				continue
-			}
-			if journal.Phase != "intent" ||
+				(currentOperationID == "" || journal.CorrelationID != currentOperationID)
+			if (!committedCleanup && journal.Phase != "intent") ||
 				(currentOperationID != "" && journal.CorrelationID == currentOperationID) {
 				continue
 			}
@@ -3222,7 +3216,17 @@ func recoverPendingShipmentOperations(ctx context.Context, ws *Workspace) error 
 			}
 			lockedCtx, artifactUnlock, lockErr := lockArtifactMutations(ctx, ws, lockIDs)
 			if lockErr == nil {
-				_, lockErr = reconcileShipmentLifecycleIntent(lockedCtx, ws, record.path, journal)
+				lockErr = preflightArtifactSchemaScope(lockedCtx, ws, lockIDs)
+			}
+			if lockErr == nil {
+				if committedCleanup {
+					// A completed remove_item / move_item / custody operation
+					// whose cleanup was interrupted: finalize only after its
+					// aggregate has passed the schema barrier.
+					removeShipmentOperationJournal(lockedCtx, ws, record.path)
+				} else {
+					_, lockErr = reconcileShipmentLifecycleIntent(lockedCtx, ws, record.path, journal)
+				}
 			}
 			unlockErr := artifactUnlock
 			if unlockErr != nil {
@@ -3256,6 +3260,13 @@ func recoverPendingShipmentOperations(ctx context.Context, ws *Workspace) error 
 			ws,
 			[]string{journal.Shipment.ID, journal.Item.ID},
 		)
+		if lockErr == nil {
+			lockErr = preflightArtifactSchemaScope(
+				lockedCtx,
+				ws,
+				[]string{journal.Shipment.ID, journal.Item.ID},
+			)
+		}
 		if lockErr == nil {
 			lockedCtx = withShipmentOperation(lockedCtx, journal.CorrelationID)
 			lockErr = recoverReturnBlockedJournal(lockedCtx, ws, record)
