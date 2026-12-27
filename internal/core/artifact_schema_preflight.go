@@ -111,6 +111,14 @@ func preflightArtifactSchemaPreimage(artifact *models.Artifact) error {
 	if artifact == nil {
 		return nil
 	}
+	if artifact.ArtifactSchemaError != "" {
+		return fmt.Errorf(
+			"validate journaled artifact schema for %s: %w: %s",
+			artifact.ID,
+			blerrors.ErrArtifactSchemaInvalid,
+			artifact.ArtifactSchemaError,
+		)
+	}
 	frontmatter := map[string]any{}
 	if artifact.ArtifactSchema != 0 {
 		frontmatter["artifact_schema"] = artifact.ArtifactSchema
