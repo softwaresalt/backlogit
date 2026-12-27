@@ -223,23 +223,6 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		ctx = lockedLifecycleCtx
 	}
 
-	// Coalesce concurrent creates onto one monotonic workspace snapshot. Each
-	// successful create records its ID before later lock holders proceed.
-	usingWorkspaceCanonical := o.canonicalCache == nil && createCarriesAdoptionVisibleReference(artifactType, o)
-	preLockDiskIDs, automaticCanonical, snapshotErr := createPreflightSnapshot(ctx, ws, usingWorkspaceCanonical)
-	if snapshotErr != nil {
-		return nil, fmt.Errorf("create artifact %q: preflight scan: %w", title, snapshotErr)
-	}
-	if usingWorkspaceCanonical {
-		o.canonicalCache = automaticCanonical
-	}
-	typedLayout := false
-	if ws.Config.QueueLayout != nil {
-		_, levelErr := LevelForType(ws.Config.QueueLayout, artifactType)
-		typedLayout = levelErr == nil
-	}
-	preLockDiskMax := maxStandaloneOrdinalAmong(preLockDiskIDs, typeConfig)
-
 	lockedCtx, unlockAlloc, allocErr := acquireIDAllocatorLock(ctx, ws)
 	if allocErr != nil {
 		return nil, fmt.Errorf("acquire id allocator lock: %w", allocErr)
@@ -264,13 +247,29 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		return nil, fmt.Errorf("create artifact %q: %w", title, err)
 	}
 
+	// The allocator and, for reference-bearing creates, lifecycle global lock
+	// serialize the snapshot with every cooperating writer. Refresh both
+	// historical IDs and canonical refs after acquiring the locks so a prior
+	// workspace-wide snapshot cannot hide an ordinary create or an out-of-band
+	// file. Explicit CanonicalCache batches retain their batch-scoped snapshot.
+	preflightDiskIDs, canonical, snapshotErr := createPreflightSnapshot(lockedCtx, ws, o.canonicalCache)
+	if snapshotErr != nil {
+		return nil, fmt.Errorf("create artifact %q: preflight scan: %w", title, snapshotErr)
+	}
+	typedLayout := false
+	if ws.Config.QueueLayout != nil {
+		_, levelErr := LevelForType(ws.Config.QueueLayout, artifactType)
+		typedLayout = levelErr == nil
+	}
+	preflightDiskMax := maxStandaloneOrdinalAmong(preflightDiskIDs, typeConfig)
+
 	artifactID := ""
 	reservedIDs, reservedErr := readReservedSequenceIDs(ws)
 	if reservedErr != nil {
 		return nil, fmt.Errorf("read reserved artifact ids: %w", reservedErr)
 	}
 	if typedLayout {
-		diskIDs := append(preLockDiskIDs, reservedIDs...)
+		diskIDs := append(preflightDiskIDs, reservedIDs...)
 		nextTypedID, idErr := nextTypedHierarchicalID(
 			lockedCtx,
 			ws.DB,
@@ -290,7 +289,7 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		if err != nil {
 			return nil, fmt.Errorf("get next id: %w", err)
 		}
-		diskMax := preLockDiskMax
+		diskMax := preflightDiskMax
 		if reservedMax := maxStandaloneOrdinalAmong(reservedIDs, typeConfig); reservedMax > diskMax {
 			diskMax = reservedMax
 		}
@@ -313,31 +312,7 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	// backlog). Each successful create records its ID back into the cache below,
 	// so within-batch collisions are still detected without a re-scan. Single
 	// interactive creates pass no cache and scan per call, exactly as before.
-	var canonical map[string][]artifactRef
-	if o.canonicalCache != nil {
-		// Seed a zero-value (externally constructed) cache on first use so an
-		// unseeded refs map cannot bypass the uniqueness guard; a cache built via
-		// NewCanonicalCache is already seeded and this is a no-op.
-		if err := o.canonicalCache.ensureSeeded(ws); err != nil {
-			return nil, fmt.Errorf("create artifact %q: canonical uniqueness scan: %w", artifactID, err)
-		}
-		canonical = o.canonicalCache.refs
-	} else {
-		scanned, scanErr := scanCanonicalArtifactsFn(ws)
-		if scanErr != nil {
-			return nil, fmt.Errorf("create artifact %q: canonical uniqueness scan: %w", artifactID, scanErr)
-		}
-		canonical = scanned
-	}
-	var existing []artifactRef
-	if usingWorkspaceCanonical {
-		ws.createScanMu.Lock()
-		existing = append(existing, canonical[artifactID]...)
-		ws.createScanMu.Unlock()
-	} else {
-		existing = canonical[artifactID]
-	}
-	if len(existing) > 0 {
+	if len(canonical[artifactID]) > 0 {
 		return nil, fmt.Errorf("create artifact %q: %w", artifactID, blerrors.ErrIDCollision)
 	}
 
@@ -624,11 +599,9 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	}
 
 	// 070.001-T: when this create is part of a batch, register the freshly
-	// written ID into the shared cache so later creates in the same batch detect
-	// a collision against it without re-scanning the filesystem.
-	if usingWorkspaceCanonical {
-		recordCreateInSnapshot(ws, artifactID, filePath)
-	} else if o.canonicalCache != nil {
+	// written ID into both cache views so later creates in the same batch
+	// detect collisions and allocate past it without re-scanning the filesystem.
+	if o.canonicalCache != nil {
 		o.canonicalCache.record(artifactID, filePath)
 	}
 	releaseAllocLock()

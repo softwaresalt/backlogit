@@ -1505,7 +1505,7 @@ func artifactMutationLockPath(ws *Workspace, artifactID string) (string, error) 
 var artifactMutationLockBarrierHook func(artifactID string)
 
 func gateArtifactMutationWorkspaceRequirement(ws *Workspace) error {
-	if _, err := config.ReadWorkspaceSchemaRequirement(workspaceStorageRoot(ws)); err != nil {
+	if _, err := config.ReadArtifactSchemaRecord(workspaceStorageRoot(ws)); err != nil {
 		return fmt.Errorf("validate workspace artifact schema requirement before mutation: %w", err)
 	}
 	return nil

@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/softwaresalt/backlogit/internal/config"
+	"github.com/softwaresalt/backlogit/internal/models"
 )
 
 // newCacheTestWorkspace builds a minimal real workspace (config + DB) for the
@@ -121,6 +122,7 @@ func TestCanonicalCache_RecordMakesIDVisible(t *testing.T) {
 	require.Empty(t, cache.lookup("999-X"), "id absent before record")
 	cache.record("999-X", filepath.Join("queue", "999-X.md"))
 	assert.NotEmpty(t, cache.lookup("999-X"), "recorded ids must be visible to later batch creates")
+	assert.Contains(t, cache.historicalIDs, "999-X", "recorded ids must advance batch history allocation")
 }
 
 // TestCanonicalCache_ZeroValueSeedsOnUse guards the exported-type footgun raised
@@ -160,4 +162,50 @@ func TestHarvestStashByPriority_ScansCanonicalOnce(t *testing.T) {
 	require.Len(t, res.Results, 3, "all three low-priority entries harvested")
 
 	assert.Equal(t, 1, *count, "batch harvest scans the canonical set once for the whole batch, not once per entry")
+}
+
+func TestCreateArtifact_ReferenceCreateRefreshesCanonicalAndHistory(t *testing.T) {
+	ws := newCacheTestWorkspace(t)
+	ctx := context.Background()
+
+	parent, err := CreateArtifact(ctx, ws, "Cache seed parent", "feature")
+	require.NoError(t, err)
+	_, err = CreateArtifact(ctx, ws, "Cache seed child", "task", WithParent(parent.ID))
+	require.NoError(t, err, "the first reference-bearing create seeds the workspace snapshot")
+
+	ordinary, err := CreateArtifact(ctx, ws, "Ordinary create after seed", "feature")
+	require.NoError(t, err)
+	require.Equal(t, "002-F", ordinary.ID)
+
+	const externallyIntroducedID = "003-F"
+	external := &models.Artifact{
+		ID:           externallyIntroducedID,
+		Title:        "Externally introduced feature",
+		Status:       models.StatusQueued,
+		ArtifactType: "feature",
+		CreatedAt:    models.NowUTC(),
+		UpdatedAt:    models.NowUTC(),
+	}
+	content := models.SerializeFrontmatter(external.ToFrontmatterMap(), external.Description)
+	externalPath := filepath.Join(workspaceStorageRoot(ws), "queue", externallyIntroducedID+"-different-slug.md")
+	require.NoError(t, os.WriteFile(externalPath, []byte(content), 0o644))
+
+	created, err := CreateArtifact(
+		ctx,
+		ws,
+		"Reference-bearing after external file",
+		"feature",
+		WithDependencies([]string{parent.ID}),
+	)
+	require.NoError(t, err)
+	assert.NotEqual(t, externallyIntroducedID, created.ID,
+		"the next reference-bearing create must observe an out-of-band ID with a different slug")
+	assert.NotEqual(t, ordinary.ID, created.ID,
+		"the next reference-bearing create must observe an ordinary create with a different slug")
+	assert.Equal(t, "004-F", created.ID)
+
+	refs, err := scanCanonicalArtifacts(ws)
+	require.NoError(t, err)
+	assert.Len(t, refs[externallyIntroducedID], 1,
+		"fresh scanning must retain exactly the externally introduced canonical record")
 }

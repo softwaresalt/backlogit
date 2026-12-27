@@ -18,6 +18,20 @@ import (
 	"github.com/softwaresalt/backlogit/internal/hooks"
 )
 
+func requireEncodedArtifactSchema2AfterOpen(t *testing.T, ws *Workspace) {
+	t.Helper()
+
+	configPath := filepath.Join(workspaceStorageRoot(ws), "config.yaml")
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	updated := strings.Replace(string(data), "bug_level: 3", `bug_level: "3-schema2"`, 1)
+	require.NotEqual(t, string(data), updated, "default config must contain bug_level 3")
+	require.NoError(t, os.WriteFile(configPath, []byte(updated), 0o644))
+
+	_, err = config.ReadArtifactSchemaRecord(workspaceStorageRoot(ws))
+	require.ErrorIs(t, err, blerrors.ErrWorkspaceSchemaUnsupported)
+}
+
 func TestU223A21_WorkspaceRequirementChangesGateWritesAfterOpen(t *testing.T) {
 	ws := setupShipmentWorkspace(t)
 	require.NoError(t, os.WriteFile(
@@ -34,6 +48,52 @@ func TestU223A21_WorkspaceRequirementChangesGateWritesAfterOpen(t *testing.T) {
 	assert.Zero(t, rows, "the refused create must allocate and persist nothing")
 }
 
+func TestU223A21_EncodedRequirementChangesGateWritesAfterOpen(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(t *testing.T, ws *Workspace) error
+	}{
+		{
+			name: "create",
+			run: func(_ *testing.T, ws *Workspace) error {
+				_, err := CreateArtifact(t.Context(), ws, "encoded schema create", "feature")
+				return err
+			},
+		},
+		{
+			name: "update",
+			run: func(t *testing.T, ws *Workspace) error {
+				item, err := CreateArtifact(t.Context(), ws, "encoded schema update target", "feature")
+				require.NoError(t, err)
+				requireEncodedArtifactSchema2AfterOpen(t, ws)
+				_, err = UpdateArtifact(t.Context(), ws, item.ID, map[string]any{"title": "must not persist"})
+				return err
+			},
+		},
+		{
+			name: "core lifecycle",
+			run: func(t *testing.T, ws *Workspace) error {
+				shipment, err := CreateShipment(t.Context(), ws, "encoded schema lifecycle target", nil)
+				require.NoError(t, err)
+				requireEncodedArtifactSchema2AfterOpen(t, ws)
+				_, err = ClaimShipment(t.Context(), ws, shipment.ID)
+				return err
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ws := setupShipmentWorkspace(t)
+			if tt.name == "create" {
+				requireEncodedArtifactSchema2AfterOpen(t, ws)
+			}
+			err := tt.run(t, ws)
+			assert.ErrorIs(t, err, blerrors.ErrWorkspaceSchemaUnsupported)
+		})
+	}
+}
+
 func TestU223A21_RequirementChangeWhileReferenceCreateWaitsForArtifactLock(t *testing.T) {
 	ws := setupShipmentWorkspace(t)
 	parent, err := CreateArtifact(t.Context(), ws, "A21 reference create parent", "feature")
@@ -42,7 +102,7 @@ func TestU223A21_RequirementChangeWhileReferenceCreateWaitsForArtifactLock(t *te
 	require.NoError(t, err)
 
 	typeConfig := ws.Config.ArtifactTypes["task"]
-	preLockDiskIDs, _, err := createPreflightSnapshot(t.Context(), ws, false)
+	preLockDiskIDs, _, err := createPreflightSnapshot(t.Context(), ws, nil)
 	require.NoError(t, err)
 	lockedCtx, unlockAllocator, err := acquireIDAllocatorLock(t.Context(), ws)
 	require.NoError(t, err)

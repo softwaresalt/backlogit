@@ -25,20 +25,29 @@ var scanCanonicalArtifactsFn = scanCanonicalArtifacts
 // A CanonicalCache is scoped to one sequential batch and is NOT safe for
 // concurrent use.
 type CanonicalCache struct {
-	refs map[string][]artifactRef
+	refs          map[string][]artifactRef
+	historicalIDs []string
 }
 
 // NewCanonicalCache performs the one-time canonical scan for a batch and returns
-// a cache seeded with the current on-disk artifact set.
+// a cache seeded with the current canonical and historical on-disk artifact
+// sets.
 func NewCanonicalCache(ws *Workspace) (*CanonicalCache, error) {
 	refs, err := scanCanonicalArtifactsFn(ws)
 	if err != nil {
 		return nil, fmt.Errorf("build canonical cache: %w", err)
 	}
+	ids, err := historicalIDsFromDisk(ws)
+	if err != nil {
+		return nil, fmt.Errorf("build canonical cache historical ids: %w", err)
+	}
 	if refs == nil {
 		refs = make(map[string][]artifactRef)
 	}
-	return &CanonicalCache{refs: refs}, nil
+	if ids == nil {
+		ids = make([]string, 0)
+	}
+	return &CanonicalCache{refs: refs, historicalIDs: ids}, nil
 }
 
 // ensureSeeded lazily performs the one-time canonical scan when the cache was
@@ -50,17 +59,25 @@ func NewCanonicalCache(ws *Workspace) (*CanonicalCache, error) {
 // != nil), including an empty-but-non-nil map from NewCanonicalCache, is left
 // untouched so a batch still scans exactly once.
 func (c *CanonicalCache) ensureSeeded(ws *Workspace) error {
-	if c == nil || c.refs != nil {
+	if c == nil || c.refs != nil && c.historicalIDs != nil {
 		return nil
 	}
 	refs, err := scanCanonicalArtifactsFn(ws)
 	if err != nil {
 		return fmt.Errorf("seed canonical cache: %w", err)
 	}
+	ids, err := historicalIDsFromDisk(ws)
+	if err != nil {
+		return fmt.Errorf("seed canonical cache historical ids: %w", err)
+	}
 	if refs == nil {
 		refs = make(map[string][]artifactRef)
 	}
+	if ids == nil {
+		ids = make([]string, 0)
+	}
 	c.refs = refs
+	c.historicalIDs = ids
 	return nil
 }
 
@@ -84,6 +101,7 @@ func (c *CanonicalCache) record(id, path string) {
 		c.refs = make(map[string][]artifactRef)
 	}
 	c.refs[id] = append(c.refs[id], artifactRef{path: path, id: id})
+	c.historicalIDs = append(c.historicalIDs, id)
 }
 
 // WithCanonicalCache shares a pre-built canonical scan across a bulk-create batch
@@ -93,42 +111,25 @@ func WithCanonicalCache(c *CanonicalCache) Option {
 	return func(o *createOptions) { o.canonicalCache = c }
 }
 
-func createPreflightSnapshot(ctx context.Context, ws *Workspace, seedCanonical bool) ([]string, *CanonicalCache, error) {
-	ws.createScanMu.Lock()
-	defer ws.createScanMu.Unlock()
+func createPreflightSnapshot(
+	ctx context.Context,
+	ws *Workspace,
+	cache *CanonicalCache,
+) ([]string, map[string][]artifactRef, error) {
+	if cache != nil {
+		if err := cache.ensureSeeded(ws); err != nil {
+			return nil, nil, fmt.Errorf("seed canonical cache: %w", err)
+		}
+		return append([]string(nil), cache.historicalIDs...), cache.refs, nil
+	}
 
-	// Ordinary creates must observe history written since the previous create.
-	// Only adoption-visible concurrent creates share a workspace snapshot.
-	if !seedCanonical {
-		ids, err := historicalIDsFromDiskContext(ctx, ws)
-		if err != nil {
-			return nil, nil, fmt.Errorf("scan historical artifact ids: %w", err)
-		}
-		return ids, nil, nil
+	ids, err := historicalIDsFromDiskContext(ctx, ws)
+	if err != nil {
+		return nil, nil, fmt.Errorf("scan historical artifact ids: %w", err)
 	}
-	if !ws.createHistorySeeded {
-		ids, err := historicalIDsFromDiskContext(ctx, ws)
-		if err != nil {
-			return nil, nil, fmt.Errorf("scan historical artifact ids: %w", err)
-		}
-		ws.createHistoricalIDs = ids
-		ws.createHistorySeeded = true
+	refs, err := scanCanonicalArtifactsFn(ws)
+	if err != nil {
+		return nil, nil, fmt.Errorf("scan canonical artifacts: %w", err)
 	}
-	if ws.createCanonical == nil {
-		cache, err := NewCanonicalCache(ws)
-		if err != nil {
-			return nil, nil, err
-		}
-		ws.createCanonical = cache
-	}
-	return append([]string(nil), ws.createHistoricalIDs...), ws.createCanonical, nil
-}
-
-func recordCreateInSnapshot(ws *Workspace, id, path string) {
-	ws.createScanMu.Lock()
-	defer ws.createScanMu.Unlock()
-	ws.createHistoricalIDs = append(ws.createHistoricalIDs, id)
-	if ws.createCanonical != nil {
-		ws.createCanonical.record(id, path)
-	}
+	return ids, refs, nil
 }
