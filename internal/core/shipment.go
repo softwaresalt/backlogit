@@ -1536,13 +1536,27 @@ func lockArtifactMutation(ctx context.Context, ws *Workspace, artifactID string)
 }
 
 func lockArtifactMutations(ctx context.Context, ws *Workspace, ids []string) (context.Context, func() error, error) {
-	// Aggregate mutation locks share the lifecycle-global domain. Acquiring the
-	// barrier here keeps less-obvious callers (archive reconciliation, adoption,
-	// and unarchive) on the same global -> artifact order as shipment writers.
+	// Standalone artifacts retain B-only locking. Shipment artifacts and
+	// shipment members share the lifecycle-global barrier; aggregate shipment
+	// paths that already hold global receive verified re-entry without changing
+	// their established global -> artifact order.
 	_, lifecycleAlreadyHeld := ctx.Value(shipmentLifecycleGlobalLockContextKey{}).(struct{})
-	lockedLifecycleCtx, globalUnlock, err := lockShipmentLifecycleGlobal(ctx, ws)
-	if err != nil {
-		return ctx, nil, fmt.Errorf("lock shipment lifecycle before artifact mutations: %w", err)
+	requiresGlobal := lifecycleAlreadyHeld
+	if !requiresGlobal {
+		var err error
+		requiresGlobal, err = artifactMutationTargetsRequireLifecycleGlobal(ws, ids)
+		if err != nil {
+			return ctx, nil, fmt.Errorf("classify artifact mutation lifecycle scope: %w", err)
+		}
+	}
+	lockedLifecycleCtx := ctx
+	globalUnlock := func() error { return nil }
+	if requiresGlobal {
+		var err error
+		lockedLifecycleCtx, globalUnlock, err = lockShipmentLifecycleGlobal(ctx, ws)
+		if err != nil {
+			return ctx, nil, fmt.Errorf("lock shipment lifecycle before artifact mutations: %w", err)
+		}
 	}
 	ctx = lockedLifecycleCtx
 
@@ -1598,6 +1612,40 @@ func lockArtifactMutations(ctx context.Context, ws *Workspace, ids []string) (co
 		errs = append(errs, globalUnlock())
 		return errors.Join(errs...)
 	}, nil
+}
+
+func artifactMutationTargetsRequireLifecycleGlobal(ws *Workspace, ids []string) (bool, error) {
+	refs, err := scanCanonicalArtifacts(ws)
+	if err != nil {
+		return false, fmt.Errorf("scan artifact mutation targets: %w", err)
+	}
+	targets := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			targets[id] = struct{}{}
+		}
+	}
+	for _, candidates := range refs {
+		for _, candidate := range candidates {
+			_, target := targets[candidate.id]
+			if target && candidate.artifactType == "shipment" {
+				return true, nil
+			}
+			if candidate.artifactType != "shipment" {
+				continue
+			}
+			shipment, _, parseErr := parseFile(candidate.path)
+			if parseErr != nil {
+				return false, fmt.Errorf("parse shipment %s while classifying mutation targets: %w", candidate.id, parseErr)
+			}
+			for _, memberID := range NormalizeShipmentItems(shipment) {
+				if _, target := targets[memberID]; target {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
 }
 
 // lockShipmentMembership acquires the stable per-shipment advisory lock used

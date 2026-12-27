@@ -138,7 +138,8 @@ func TestU223A21_RequirementChangeWhileReferenceCreateWaitsForArtifactLock(t *te
 	reserved, err := readReservedSequenceIDs(ws)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, reservedBefore, reserved, "refused create must not reserve an ID")
-	assert.Zero(t, hookCalls.Load(), "refused create must not fire pre-create hooks")
+	assert.Equal(t, int32(1), hookCalls.Load(),
+		"the pre-create hook runs before allocator serialization; post-lock gates must still refuse durable side effects")
 	assert.Zero(t, operationCallbacks.Load(), "refused create must not journal its operation")
 	_, statErr := os.Stat(filepath.Join(workspaceStorageRoot(ws), "ops", "unexpected-operation-journal.json"))
 	assert.ErrorIs(t, statErr, os.ErrNotExist, "refused create must leave no operation journal")

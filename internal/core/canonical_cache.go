@@ -97,6 +97,15 @@ func createPreflightSnapshot(ctx context.Context, ws *Workspace, seedCanonical b
 	ws.createScanMu.Lock()
 	defer ws.createScanMu.Unlock()
 
+	// Ordinary creates must observe history written since the previous create.
+	// Only adoption-visible concurrent creates share a workspace snapshot.
+	if !seedCanonical {
+		ids, err := historicalIDsFromDiskContext(ctx, ws)
+		if err != nil {
+			return nil, nil, fmt.Errorf("scan historical artifact ids: %w", err)
+		}
+		return ids, nil, nil
+	}
 	if !ws.createHistorySeeded {
 		ids, err := historicalIDsFromDiskContext(ctx, ws)
 		if err != nil {
@@ -105,7 +114,7 @@ func createPreflightSnapshot(ctx context.Context, ws *Workspace, seedCanonical b
 		ws.createHistoricalIDs = ids
 		ws.createHistorySeeded = true
 	}
-	if seedCanonical && ws.createCanonical == nil {
+	if ws.createCanonical == nil {
 		cache, err := NewCanonicalCache(ws)
 		if err != nil {
 			return nil, nil, err

@@ -170,6 +170,30 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		return nil, fmt.Errorf("create artifact %q: %w", title, err)
 	}
 
+	// Pre-create hooks are an advisory pre-allocator phase. Running them before
+	// the lifecycle and allocator locks lets independent creates enter
+	// concurrently while the initial schema gate above still refuses side
+	// effects for an already unsupported workspace. All persisted state remains
+	// protected by the post-lock gates below.
+	if ws.HookRunner != nil {
+		hookCtx := hooks.HookContext{
+			ArtifactType: artifactType,
+			NewValues:    map[string]any{"title": title, "artifact_type": artifactType},
+			Actor:        "backlogit",
+			Workspace:    ws.RootPath,
+			TopLevel:     true,
+		}
+		if o.ParentID != "" {
+			hookCtx.NewValues["parent_id"] = o.ParentID
+		}
+		if o.Status != "" {
+			hookCtx.NewValues["status"] = o.Status
+		}
+		if err := ws.HookRunner.FirePre(ctx, hooks.HookCreateArtifact, hookCtx); err != nil {
+			return nil, fmt.Errorf("pre-create hook: %w", err)
+		}
+	}
+
 	// Reference-bearing creates share the adoption barrier. Acquire it before
 	// the allocator and before the adoption-visible snapshot so nested callers
 	// that already hold the global use verified re-entry while every new holder
@@ -444,28 +468,6 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		// persisting stale old IDs.
 		if err := validateCreateAdoptionReferences(adoptionReferencePaths, artifact); err != nil {
 			return nil, err
-		}
-	}
-
-	// Delay externally visible hooks and durable operation bookkeeping until
-	// the final post-lock-B schema gate has passed. A pre-create veto still
-	// occurs before reservation, directory creation, or artifact publication.
-	if ws.HookRunner != nil {
-		hookCtx := hooks.HookContext{
-			ArtifactType: artifactType,
-			NewValues:    map[string]any{"title": title, "artifact_type": artifactType},
-			Actor:        "backlogit",
-			Workspace:    ws.RootPath,
-			TopLevel:     true,
-		}
-		if o.ParentID != "" {
-			hookCtx.NewValues["parent_id"] = o.ParentID
-		}
-		if o.Status != "" {
-			hookCtx.NewValues["status"] = o.Status
-		}
-		if err := ws.HookRunner.FirePre(ctx, hooks.HookCreateArtifact, hookCtx); err != nil {
-			return nil, fmt.Errorf("pre-create hook: %w", err)
 		}
 	}
 
@@ -1567,6 +1569,16 @@ func AddArtifactLink(ctx context.Context, ws *Workspace, sourceID, targetID, lin
 	if persistArtifactPreLockHook != nil {
 		persistArtifactPreLockHook(sourceID)
 	}
+	lifecycleCtx, globalUnlock, lifecycleErr := lockShipmentLifecycleGlobal(ctx, ws)
+	if lifecycleErr != nil {
+		return fmt.Errorf("add link: lock shipment lifecycle: %w", lifecycleErr)
+	}
+	defer func() {
+		if err := globalUnlock(); err != nil {
+			slog.WarnContext(ctx, "release shipment lifecycle lock after adding artifact link", "source_id", sourceID, "error", err)
+		}
+	}()
+	ctx = lifecycleCtx
 	lockedCtx, unlock, lockErr := lockArtifactMutations(ctx, ws, []string{sourceID})
 	if lockErr != nil {
 		return fmt.Errorf("lock source artifact %s: %w", sourceID, lockErr)
@@ -1616,6 +1628,16 @@ func RemoveArtifactLink(ctx context.Context, ws *Workspace, sourceID, targetID, 
 	if persistArtifactPreLockHook != nil {
 		persistArtifactPreLockHook(sourceID)
 	}
+	lifecycleCtx, globalUnlock, lifecycleErr := lockShipmentLifecycleGlobal(ctx, ws)
+	if lifecycleErr != nil {
+		return fmt.Errorf("remove link: lock shipment lifecycle: %w", lifecycleErr)
+	}
+	defer func() {
+		if err := globalUnlock(); err != nil {
+			slog.WarnContext(ctx, "release shipment lifecycle lock after removing artifact link", "source_id", sourceID, "error", err)
+		}
+	}()
+	ctx = lifecycleCtx
 	lockedCtx, unlock, lockErr := lockArtifactMutations(ctx, ws, []string{sourceID})
 	if lockErr != nil {
 		return fmt.Errorf("lock source artifact %s: %w", sourceID, lockErr)
