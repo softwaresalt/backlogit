@@ -14,12 +14,22 @@ import (
 // artifactType is passed by the caller to avoid a DB lookup when the in-memory
 // artifact is already available, keeping this function DB-cache-independent.
 func RelocateArtifactFile(ctx context.Context, ws *Workspace, artifactType, artifactID, newStatus string) (string, error) {
-	lockedCtx, unlock, err := lockArtifactMutations(ctx, ws, []string{artifactID})
+	lifecycleCtx, unlockLifecycle, err := LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return "", fmt.Errorf("lock artifact relocation lifecycle %s: %w", artifactID, err)
+	}
+	defer func() {
+		if unlockErr := unlockLifecycle(); unlockErr != nil {
+			slog.WarnContext(ctx, "release artifact relocation lifecycle lock", "artifact_id", artifactID, "error", unlockErr)
+		}
+	}()
+
+	lockedCtx, unlockArtifacts, err := lockArtifactMutations(lifecycleCtx, ws, []string{artifactID})
 	if err != nil {
 		return "", fmt.Errorf("lock artifact relocation %s: %w", artifactID, err)
 	}
 	defer func() {
-		if unlockErr := unlock(); unlockErr != nil {
+		if unlockErr := unlockArtifacts(); unlockErr != nil {
 			slog.WarnContext(ctx, "release artifact relocation locks", "artifact_id", artifactID, "error", unlockErr)
 		}
 	}()
