@@ -210,6 +210,17 @@ func runSourceMigration(cmd *cobra.Command, cwd string, source string, adapter s
 		return nil
 	}
 
+	lockedCtx, unlockLifecycle, err := core.LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return fmt.Errorf("migrate source: lock shipment lifecycle: %w", err)
+	}
+	defer func() {
+		if unlockErr := unlockLifecycle(); unlockErr != nil {
+			err = errors.Join(err, fmt.Errorf("migrate source: release shipment lifecycle lock: %w", unlockErr))
+		}
+	}()
+	ctx = lockedCtx
+
 	imported, err := importMigrationItems(ctx, ws, report.Items)
 	if err != nil {
 		return err
@@ -309,8 +320,19 @@ func applyValidation(ws *core.Workspace, report *parser.MigrationReport) {
 	}
 }
 
-func importMigrationItems(ctx context.Context, ws *core.Workspace, items []parser.MigrationItem) (*migrationImportResult, error) {
-	result := &migrationImportResult{}
+func importMigrationItems(ctx context.Context, ws *core.Workspace, items []parser.MigrationItem) (result *migrationImportResult, retErr error) {
+	lockedCtx, unlockLifecycle, err := core.LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return nil, fmt.Errorf("import migration: lock shipment lifecycle: %w", err)
+	}
+	defer func() {
+		if unlockErr := unlockLifecycle(); unlockErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("import migration: release shipment lifecycle lock: %w", unlockErr))
+		}
+	}()
+	ctx = lockedCtx
+
+	result = &migrationImportResult{}
 	idMap, err := buildExistingImportIndex(ctx, ws)
 	if err != nil {
 		return nil, err

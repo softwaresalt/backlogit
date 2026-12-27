@@ -24,6 +24,17 @@ func DeleteArtifact(ctx context.Context, ws *Workspace, id string) error {
 		return fmt.Errorf("delete artifact: workspace or database is not initialized")
 	}
 
+	lockedCtx, globalUnlock, err := lockShipmentLifecycleGlobal(ctx, ws)
+	if err != nil {
+		return fmt.Errorf("delete artifact: lock shipment lifecycle: %w", err)
+	}
+	defer func() {
+		if unlockErr := globalUnlock(); unlockErr != nil {
+			slog.WarnContext(ctx, "delete artifact: release shipment lifecycle lock", "id", id, "error", unlockErr)
+		}
+	}()
+	ctx = lockedCtx
+
 	filePath, err := FindArtifactPath(ctx, ws, id)
 	if err != nil {
 		return fmt.Errorf("find artifact: %w", err)

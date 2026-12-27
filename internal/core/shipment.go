@@ -141,15 +141,25 @@ func (e *ShipmentLifecycleLockOrderError) HeldLocks() []string {
 }
 
 func shipmentLifecycleLockCaller() string {
-	pc, _, _, ok := runtime.Caller(2)
-	if !ok {
-		return "unknown"
+	pcs := make([]uintptr, 16)
+	n := runtime.Callers(2, pcs)
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		frame, more := frames.Next()
+		switch {
+		case frame.Function == "":
+		case strings.HasSuffix(frame.Function, ".shipmentLifecycleLockCaller"):
+		case strings.HasSuffix(frame.Function, ".lockShipmentLifecycleGlobal"):
+		case strings.HasSuffix(frame.Function, ".lockShipmentLifecycleGlobalWithBoundedWait"):
+		case strings.HasSuffix(frame.Function, ".LockArtifactMutationLifecycle"):
+		default:
+			return frame.Function
+		}
+		if !more {
+			break
+		}
 	}
-	function := runtime.FuncForPC(pc)
-	if function == nil {
-		return "unknown"
-	}
-	return function.Name()
+	return "unknown"
 }
 
 func artifactMutationLockID(artifactID string) string {
@@ -282,6 +292,14 @@ func lockShipmentLifecycleGlobal(
 	ws *Workspace,
 ) (context.Context, func() error, error) {
 	return lockShipmentLifecycleGlobalWithBoundedWait(ctx, ws, lifecycleGlobalLockBoundedWait)
+}
+
+// LockArtifactMutationLifecycle acquires the lifecycle-global exclusion lock
+// for an artifact writer and validates the workspace requirement after lock
+// acquisition. Callers must keep the returned context for the complete write
+// and release the returned unlock function when finished.
+func LockArtifactMutationLifecycle(ctx context.Context, ws *Workspace) (context.Context, func() error, error) {
+	return lockShipmentLifecycleGlobal(ctx, ws)
 }
 
 func lockShipmentLifecycleGlobalWithBoundedWait(
