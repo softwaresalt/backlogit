@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/softwaresalt/backlogit/internal/config"
 	blerrors "github.com/softwaresalt/backlogit/internal/errors"
+	"github.com/softwaresalt/backlogit/internal/hooks"
 )
 
 func TestU223A21_WorkspaceRequirementChangesGateWritesAfterOpen(t *testing.T) {
@@ -39,28 +41,58 @@ func TestU223A21_RequirementChangeWhileReferenceCreateWaitsForArtifactLock(t *te
 	reservedBefore, err := readReservedSequenceIDs(ws)
 	require.NoError(t, err)
 
-	type lockAttempt struct {
-		artifactID string
-		unlock     func() error
-		err        error
-	}
-	blocker := make(chan lockAttempt, 1)
-	contended := make(chan struct{})
-	var contendedOnce sync.Once
+	typeConfig := ws.Config.ArtifactTypes["task"]
+	preLockDiskIDs, _, err := createPreflightSnapshot(t.Context(), ws, false)
+	require.NoError(t, err)
+	lockedCtx, unlockAllocator, err := acquireIDAllocatorLock(t.Context(), ws)
+	require.NoError(t, err)
+	blockedID, err := nextTypedHierarchicalID(
+		lockedCtx,
+		ws.DB,
+		append(preLockDiskIDs, reservedBefore...),
+		parent.ID,
+		"task",
+		typeConfig,
+		ws.Config.QueueLayout,
+	)
+	require.NoError(t, err)
+	require.NoError(t, unlockAllocator())
+
+	artifactLockPath, err := artifactMutationLockPath(ws, blockedID)
+	require.NoError(t, err)
+	unlockArtifact, err := lockTaskFile(artifactLockPath)
+	require.NoError(t, err)
+	artifactHeld := true
+	t.Cleanup(func() {
+		if artifactHeld {
+			require.NoError(t, unlockArtifact())
+		}
+	})
+	directoriesBefore := snapshotA21Directories(t, ws)
+
+	var hookCalls atomic.Int32
+	ws.HookRunner = hooks.NewHookRunner()
+	ws.HookRunner.Register(hooks.HookCreateArtifact, hooks.PhasePre, hooks.HookRegistration{
+		Fn: func(context.Context, hooks.HookContext) error {
+			hookCalls.Add(1)
+			return nil
+		},
+	})
+	var operationCallbacks atomic.Int32
 	createCtx := context.WithValue(
 		t.Context(),
 		shipmentOperationBeforeCreateContextKey{},
-		func(_ context.Context, artifactID string) error {
-			lockPath, pathErr := artifactMutationLockPath(ws, artifactID)
-			if pathErr != nil {
-				blocker <- lockAttempt{err: pathErr}
-				return pathErr
-			}
-			unlock, lockErr := lockTaskFile(lockPath)
-			blocker <- lockAttempt{artifactID: artifactID, unlock: unlock, err: lockErr}
-			return lockErr
+		func(context.Context, string) error {
+			operationCallbacks.Add(1)
+			return os.WriteFile(
+				filepath.Join(workspaceStorageRoot(ws), "ops", "unexpected-operation-journal.json"),
+				[]byte("{}"),
+				0o600,
+			)
 		},
 	)
+	contended := make(chan struct{})
+	var contendedOnce sync.Once
 	createCtx = context.WithValue(
 		createCtx,
 		shipmentLifecycleGlobalLockHookContextKey{},
@@ -83,21 +115,18 @@ func TestU223A21_RequirementChangeWhileReferenceCreateWaitsForArtifactLock(t *te
 		created <- createErr
 	}()
 
-	held := <-blocker
-	require.NoError(t, held.err)
-	require.NotNil(t, held.unlock)
 	select {
 	case <-contended:
 	case <-time.After(time.Second):
 		t.Fatal("reference-bearing create did not wait for the artifact mutation lock")
 	}
-
 	require.NoError(t, os.WriteFile(
 		filepath.Join(workspaceStorageRoot(ws), config.ArtifactSchemaRecordFilename),
 		[]byte("contract_format: \"1\"\nartifact_schema: 2\n"),
 		0o600,
 	))
-	require.NoError(t, held.unlock())
+	require.NoError(t, unlockArtifact())
+	artifactHeld = false
 
 	select {
 	case err = <-created:
@@ -108,13 +137,17 @@ func TestU223A21_RequirementChangeWhileReferenceCreateWaitsForArtifactLock(t *te
 
 	reserved, err := readReservedSequenceIDs(ws)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, reservedBefore, reserved, "refused create must roll back its ID reservation")
+	assert.ElementsMatch(t, reservedBefore, reserved, "refused create must not reserve an ID")
+	assert.Zero(t, hookCalls.Load(), "refused create must not fire pre-create hooks")
+	assert.Zero(t, operationCallbacks.Load(), "refused create must not journal its operation")
+	_, statErr := os.Stat(filepath.Join(workspaceStorageRoot(ws), "ops", "unexpected-operation-journal.json"))
+	assert.ErrorIs(t, statErr, os.ErrNotExist, "refused create must leave no operation journal")
+	assert.Equal(t, directoriesBefore, snapshotA21Directories(t, ws),
+		"refused create must not create directories")
 	var rows int
 	require.NoError(t, ws.DB.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM items").Scan(&rows))
 	assert.Equal(t, 1, rows, "refused create must persist no artifact or index row")
 
-	artifactLockPath, err := artifactMutationLockPath(ws, held.artifactID)
-	require.NoError(t, err)
 	releaseArtifact, err := lockTaskFile(artifactLockPath)
 	require.NoError(t, err, "artifact mutation lock must be released on refusal")
 	require.NoError(t, releaseArtifact())
@@ -222,4 +255,26 @@ func snapshotA21DurableState(t *testing.T, ws *Workspace) map[string]string {
 		}
 	}
 	return state
+}
+
+func snapshotA21Directories(t *testing.T, ws *Workspace) []string {
+	t.Helper()
+
+	directories := []string{}
+	root := workspaceStorageRoot(ws)
+	require.NoError(t, filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		directories = append(directories, relative)
+		return nil
+	}))
+	return directories
 }
