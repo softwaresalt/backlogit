@@ -838,15 +838,7 @@ func (s *Server) handleDeleteItem(ctx context.Context, request mcplib.CallToolRe
 	if id == "" {
 		return ValidationFailed("id is required"), nil
 	}
-	filePath, err := core.FindArtifactPath(ctx, s.Workspace, id)
-	if err != nil {
-		return domainError("find artifact", err), nil
-	}
-	// Delete the file first; only remove from index if file deletion succeeds.
-	if err := os.Remove(filePath); err != nil {
-		return InternalError(fmt.Sprintf("delete file: %v", err)), nil
-	}
-	if err := db.DeleteItemCascade(ctx, s.Workspace.DB, id); err != nil {
+	if err := core.DeleteArtifact(ctx, s.Workspace, id); err != nil {
 		return domainError("delete item", err), nil
 	}
 	return mcplib.NewToolResultText(`{"ok":true}`), nil

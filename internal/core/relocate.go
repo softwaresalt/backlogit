@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 
 	"github.com/softwaresalt/backlogit/internal/config"
@@ -13,6 +14,17 @@ import (
 // artifactType is passed by the caller to avoid a DB lookup when the in-memory
 // artifact is already available, keeping this function DB-cache-independent.
 func RelocateArtifactFile(ctx context.Context, ws *Workspace, artifactType, artifactID, newStatus string) (string, error) {
+	lockedCtx, unlock, err := lockArtifactMutations(ctx, ws, []string{artifactID})
+	if err != nil {
+		return "", fmt.Errorf("lock artifact relocation %s: %w", artifactID, err)
+	}
+	defer func() {
+		if unlockErr := unlock(); unlockErr != nil {
+			slog.WarnContext(ctx, "release artifact relocation locks", "artifact_id", artifactID, "error", unlockErr)
+		}
+	}()
+	ctx = lockedCtx
+
 	backlogitDir := WorkspaceStorageRoot(ws.RootPath)
 	registry, err := config.LoadRegistry(backlogitDir)
 	if err != nil {

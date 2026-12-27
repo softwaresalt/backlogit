@@ -1,8 +1,10 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 )
@@ -25,6 +27,16 @@ type migrationStateEntry struct {
 // to the flat .backlogit/queue/ structure.
 // When dryRun is true, no files are moved but the report reflects what would happen.
 func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, error) {
+	lockedCtx, unlock, err := LockArtifactMutationLifecycle(context.Background(), ws)
+	if err != nil {
+		return nil, fmt.Errorf("lock lifecycle for queue layout migration: %w", err)
+	}
+	defer func() {
+		if unlockErr := unlock(); unlockErr != nil {
+			slog.WarnContext(lockedCtx, "release queue layout migration lifecycle lock", "error", unlockErr)
+		}
+	}()
+
 	report := &MigrationReport{DryRun: dryRun}
 
 	backlogDir := workspaceStorageRoot(ws)
@@ -89,6 +101,16 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 // RollbackMigration reverses a previous migration using the state file
 // (.backlogit/.migration-state) to restore the pre-migration layout.
 func RollbackMigration(ws *Workspace) error {
+	lockedCtx, unlock, err := LockArtifactMutationLifecycle(context.Background(), ws)
+	if err != nil {
+		return fmt.Errorf("lock lifecycle for queue layout rollback: %w", err)
+	}
+	defer func() {
+		if unlockErr := unlock(); unlockErr != nil {
+			slog.WarnContext(lockedCtx, "release queue layout rollback lifecycle lock", "error", unlockErr)
+		}
+	}()
+
 	statePath := filepath.Join(workspaceStorageRoot(ws), ".migration-state")
 	data, err := os.ReadFile(statePath)
 	if os.IsNotExist(err) {
