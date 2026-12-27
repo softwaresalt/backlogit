@@ -53,9 +53,11 @@ func runShipmentManifestOpWith(
 	slog.Info("shipment command invoked", "operation", operation, "dry_run", dryRun)
 
 	// A dry-run must stay zero-write: no recovery and no writable SQLite open.
-	open := core.NewWorkspace
-	if dryRun {
-		open = openDryRun
+	open := openDryRun
+	if !dryRun {
+		open = func(ctx context.Context, rootPath string) (*core.Workspace, error) {
+			return core.NewWorkspace(ctx, rootPath)
+		}
 	}
 	ws, err := open(ctx, shipmentCWD(cmd))
 	if err != nil {

@@ -168,7 +168,7 @@ func runSourceMigration(cmd *cobra.Command, cwd string, source string, adapter s
 		return nil
 	}
 
-	ws, err := core.NewWorkspace(ctx, cwd)
+	ws, err := core.NewWorkspace(ctx, cwd, core.WithWorkspaceAutoRecovery(false))
 	if err != nil {
 		return fmt.Errorf("open workspace: %w", err)
 	}

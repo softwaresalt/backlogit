@@ -139,16 +139,39 @@ func workspaceStorageRoot(ws *Workspace) string {
 	return WorkspaceStorageRoot(ws.RootPath)
 }
 
+type workspaceOptions struct {
+	autoRecover bool
+}
+
+// WorkspaceOption configures workspace initialization.
+type WorkspaceOption func(*workspaceOptions)
+
+// WithWorkspaceAutoRecovery controls whether workspace initialization runs
+// pending shipment recovery. Writer command entries that acquire the lifecycle
+// lock themselves should disable it and perform recovery through
+// LockArtifactMutationLifecycle.
+func WithWorkspaceAutoRecovery(enabled bool) WorkspaceOption {
+	return func(opts *workspaceOptions) {
+		opts.autoRecover = enabled
+	}
+}
+
 // NewWorkspace creates a workspace, loads config, opens DB, and ensures schema.
-func NewWorkspace(ctx context.Context, rootPath string) (*Workspace, error) {
-	return newWorkspace(ctx, rootPath, true)
+func NewWorkspace(ctx context.Context, rootPath string, options ...WorkspaceOption) (*Workspace, error) {
+	opts := workspaceOptions{autoRecover: true}
+	for _, option := range options {
+		if option != nil {
+			option(&opts)
+		}
+	}
+	return newWorkspace(ctx, rootPath, opts.autoRecover)
 }
 
 // NewDiagnosticWorkspace creates a workspace without running mutating shipment
 // recovery. It is reserved for doctor and recovery-remediation surfaces that
 // must remain available when a pending journal prevents ordinary initialization.
 func NewDiagnosticWorkspace(ctx context.Context, rootPath string) (*Workspace, error) {
-	return newWorkspace(ctx, rootPath, false)
+	return NewWorkspace(ctx, rootPath, WithWorkspaceAutoRecovery(false))
 }
 
 func newWorkspace(ctx context.Context, rootPath string, autoRecover bool) (*Workspace, error) {

@@ -55,7 +55,7 @@ autoharness gate check. On a gate refusal this command exits 6 (blocked),
 
 			id := args[0]
 			ctx := context.Background()
-			ws, err := core.NewWorkspace(ctx, *cwd)
+			ws, err := core.NewWorkspace(ctx, *cwd, core.WithWorkspaceAutoRecovery(false))
 			if err != nil {
 				return fmt.Errorf("open workspace: %w", err)
 			}
