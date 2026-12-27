@@ -3216,7 +3216,14 @@ func recoverPendingShipmentOperations(ctx context.Context, ws *Workspace) error 
 			}
 			lockedCtx, artifactUnlock, lockErr := lockArtifactMutations(ctx, ws, lockIDs)
 			if lockErr == nil {
-				lockErr = preflightArtifactSchemaScope(lockedCtx, ws, lockIDs)
+				lockErr = preflightShipmentLifecycleJournalArtifactSchemas(journal)
+			}
+			var presentIDs []string
+			if lockErr == nil {
+				presentIDs, lockErr = preflightPresentArtifactSchemaScopeIDs(lockedCtx, ws, lockIDs)
+			}
+			if lockErr == nil {
+				lockErr = preflightArtifactSchemaScope(lockedCtx, ws, presentIDs)
 			}
 			if lockErr == nil {
 				if committedCleanup {
@@ -3261,11 +3268,15 @@ func recoverPendingShipmentOperations(ctx context.Context, ws *Workspace) error 
 			[]string{journal.Shipment.ID, journal.Item.ID},
 		)
 		if lockErr == nil {
-			lockErr = preflightArtifactSchemaScope(
-				lockedCtx,
-				ws,
-				[]string{journal.Shipment.ID, journal.Item.ID},
-			)
+			lockErr = preflightReturnBlockedJournalArtifactSchemas(journal)
+		}
+		var presentIDs []string
+		if lockErr == nil {
+			presentIDs, lockErr = preflightPresentArtifactSchemaScopeIDs(
+				lockedCtx, ws, []string{journal.Shipment.ID, journal.Item.ID})
+		}
+		if lockErr == nil {
+			lockErr = preflightArtifactSchemaScope(lockedCtx, ws, presentIDs)
 		}
 		if lockErr == nil {
 			lockedCtx = withShipmentOperation(lockedCtx, journal.CorrelationID)
