@@ -484,6 +484,9 @@ func BlockShipment(ctx context.Context, ws *Workspace, shipmentID string, opts B
 	if got := NormalizeShipmentItems(shipment); !slices.Equal(got, memberIDs) {
 		return nil, fmt.Errorf("shipment %s membership changed while acquiring locks: %w", shipmentID, blerrors.ErrShipmentConflict)
 	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s block artifact schemas: %w", shipmentID, err)
+	}
 	branch, err := blockedEnvelopeOptionalString(shipment.CustomFields, "branch")
 	if err != nil {
 		return nil, fmt.Errorf("block shipment %s: %w", shipmentID, err)
@@ -739,6 +742,9 @@ func UnblockShipment(ctx context.Context, ws *Workspace, shipmentID string, opts
 	}
 	if got := NormalizeShipmentItems(shipment); !slices.Equal(got, memberIDs) {
 		return nil, fmt.Errorf("shipment %s membership changed while acquiring locks: %w", shipmentID, blerrors.ErrShipmentConflict)
+	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s unblock artifact schemas: %w", shipmentID, err)
 	}
 
 	envelope, err := validatePersistedBlockedShipmentEnvelope(lockedCtx, ws, shipment)
@@ -1657,9 +1663,20 @@ func AddItemToShipment(ctx context.Context, ws *Workspace, shipmentID, itemID st
 	}
 	defer func() { _ = unlock() }()
 
+	lockIDs := []string{shipmentID, itemID}
+	lockedCtx, artifactUnlock, lockErr := lockArtifactMutations(ctx, ws, lockIDs)
+	if lockErr != nil {
+		return fmt.Errorf("add item %s to shipment %s: lock aggregate: %w", itemID, shipmentID, lockErr)
+	}
+	defer func() { _ = artifactUnlock() }()
+	ctx = lockedCtx
+
 	shipment, err := GetShipment(ctx, ws, shipmentID)
 	if err != nil {
 		return err
+	}
+	if err := preflightArtifactSchemaScope(ctx, ws, lockIDs); err != nil {
+		return fmt.Errorf("preflight add item %s to shipment %s artifact schemas: %w", itemID, shipmentID, err)
 	}
 	if shipmentMutationBlocked(shipment.Status) {
 		return fmt.Errorf("add item %s to shipment %s: %w", itemID, shipmentID, blerrors.ErrShipmentConflict)
@@ -1760,9 +1777,20 @@ func ReturnBlockedItem(ctx context.Context, ws *Workspace, shipmentID, itemID, r
 	}
 	defer func() { _ = unlock() }()
 
+	lockIDs := []string{shipmentID, itemID}
+	lockedCtx, artifactUnlock, lockErr := lockArtifactMutations(ctx, ws, lockIDs)
+	if lockErr != nil {
+		return fmt.Errorf("return item %s from shipment %s: lock aggregate: %w", itemID, shipmentID, lockErr)
+	}
+	defer func() { _ = artifactUnlock() }()
+	ctx = lockedCtx
+
 	shipment, err := findArtifact(ctx, ws, shipmentID)
 	if err != nil {
-		return fmt.Errorf("load shipment %s: %w", shipmentID, err)
+		return fmt.Errorf("reload shipment %s under aggregate locks: %w", shipmentID, err)
+	}
+	if err := preflightArtifactSchemaScope(ctx, ws, lockIDs); err != nil {
+		return fmt.Errorf("preflight return item %s from shipment %s artifact schemas: %w", itemID, shipmentID, err)
 	}
 	if shipment.ArtifactType != "shipment" {
 		return fmt.Errorf("load shipment %s: %w", shipmentID, blerrors.ErrShipmentNotFound)
