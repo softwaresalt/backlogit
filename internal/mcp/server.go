@@ -178,12 +178,12 @@ func (s *Server) workspaceSchemaRefusal(toolName string) *mcplib.CallToolResult 
 		return nil
 	}
 
-	requirement, err := config.ReadWorkspaceSchemaRequirementLenient(s.backlogitDir())
+	required, err := config.ReadArtifactSchemaRecordLenient(s.backlogitDir())
 	if err != nil {
 		return WorkspaceSchemaInvalid(err)
 	}
-	if requirement.ArtifactSchema > models.SupportedArtifactSchema {
-		return WorkspaceSchemaUnsupported(requirement.ArtifactSchema)
+	if required > models.SupportedArtifactSchema {
+		return WorkspaceSchemaUnsupported(required)
 	}
 	return nil
 }

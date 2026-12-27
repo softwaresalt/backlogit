@@ -159,6 +159,9 @@ func newWorkspace(ctx context.Context, rootPath string, autoRecover bool) (*Work
 	}
 
 	resolvedRoot := filepath.Dir(backlogitDir)
+	if _, err := config.ReadArtifactSchemaRecord(backlogitDir); err != nil {
+		return nil, fmt.Errorf("validate effective workspace artifact schema requirement: %w", err)
+	}
 	cfg, err := config.Load(ctx, backlogitDir)
 	if err != nil {
 		return nil, fmt.Errorf("load config: %w", err)

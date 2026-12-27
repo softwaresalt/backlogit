@@ -35,29 +35,34 @@ type ArtifactSchemaRecord struct {
 	ArtifactSchema int    `yaml:"artifact_schema"`
 }
 
-// ReadArtifactSchemaRecord reads and validates the workspace requirement. A
-// missing record has the legacy-compatible effective schema 1.
+// ReadArtifactSchemaRecord reads and validates the effective workspace
+// requirement. It is the greater of the persisted record and the schema
+// encoded in bug_level. Missing inputs have the legacy-compatible schema 1.
 func ReadArtifactSchemaRecord(workspacePath string) (int, error) {
-	record, err := ReadWorkspaceSchemaRequirementLenient(workspacePath)
+	schema, err := ReadArtifactSchemaRecordLenient(workspacePath)
 	if err != nil {
 		return 0, err
 	}
-	if record.ArtifactSchema > models.SupportedArtifactSchema {
-		return 0, unsupportedWorkspaceSchema(record.ArtifactSchema)
+	if schema > models.SupportedArtifactSchema {
+		return 0, unsupportedWorkspaceSchema(schema)
 	}
-	return record.ArtifactSchema, nil
+	return schema, nil
 }
 
-// ReadArtifactSchemaRecordLenient reads the workspace requirement without
-// rejecting a syntactically valid schema newer than this binary. This permits
-// read-only diagnostic commands to report the record without opening a
-// workspace for mutation.
+// ReadArtifactSchemaRecordLenient reads the effective workspace requirement
+// without rejecting a syntactically valid schema newer than this binary. This
+// permits read-only diagnostic commands to report the requirement without
+// opening a workspace for mutation.
 func ReadArtifactSchemaRecordLenient(workspacePath string) (int, error) {
 	record, err := ReadWorkspaceSchemaRequirementLenient(workspacePath)
 	if err != nil {
 		return 0, err
 	}
-	return record.ArtifactSchema, nil
+	encoded, err := readEncodedArtifactSchema(workspacePath)
+	if err != nil {
+		return 0, err
+	}
+	return max(record.ArtifactSchema, encoded), nil
 }
 
 // ReadWorkspaceSchemaRequirement reads and validates the persisted record.
@@ -91,6 +96,40 @@ func ReadWorkspaceSchemaRequirementLenient(workspacePath string) (ArtifactSchema
 		return ArtifactSchemaRecord{}, err
 	}
 	return record, nil
+}
+
+func readEncodedArtifactSchema(workspacePath string) (int, error) {
+	data, err := os.ReadFile(filepath.Join(workspacePath, "config.yaml"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 1, nil
+		}
+		return 0, fmt.Errorf("read config for workspace artifact schema requirement: %w", err)
+	}
+
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return 0, fmt.Errorf("parse config for workspace artifact schema requirement: %w", err)
+	}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return 1, nil
+	}
+	mapping := document.Content[0]
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value != "bug_level" {
+			continue
+		}
+		value := mapping.Content[i+1]
+		if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
+			return 1, nil
+		}
+		_, schema, err := parseBugLevelSchemaEncoding(value.Value)
+		if err != nil {
+			return 0, fmt.Errorf("parse encoded workspace artifact schema requirement: %w", err)
+		}
+		return schema, nil
+	}
+	return 1, nil
 }
 
 type artifactSchemaRecordOpener func(workspacePath, name string) (*os.File, error)

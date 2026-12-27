@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,6 +37,32 @@ func TestU223A20_UnsupportedWorkspaceFailsClosedOnOpenAndCleanup(t *testing.T) {
 		assert.ErrorIs(t, err, config.ErrWorkspaceSchemaUnsupported)
 		assert.NoDirExists(t, archiveRoot, "cleanup refusal must not create archive state")
 	})
+}
+
+func TestU223A22_StartupReadsEffectiveSchemaBeforeOpeningWorkspace(t *testing.T) {
+	root := newA20UnsupportedWorkspace(t)
+	storage := filepath.Join(root, ".backlogit")
+	require.NoError(t, os.WriteFile(
+		filepath.Join(storage, config.ArtifactSchemaRecordFilename),
+		[]byte("contract_format: \"1\"\nartifact_schema: 1\n"),
+		0o600,
+	))
+	configPath := filepath.Join(storage, "config.yaml")
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	data = []byte(strings.Replace(string(data), "bug_level: 3", "bug_level: 3-schema2", 1))
+	require.NoError(t, os.WriteFile(configPath, data, 0o600))
+
+	require.NoFileExists(t, filepath.Join(storage, "backlogit.db"))
+	server, err := openMCPServer(t.Context(), root)
+	require.NoError(t, err)
+	require.NotNil(t, server)
+	if server.Workspace != nil {
+		t.Cleanup(func() { require.NoError(t, server.Workspace.Close()) })
+	}
+	assert.Nil(t, server.Workspace, "startup must not open or cache an unsupported workspace")
+	assert.NoFileExists(t, filepath.Join(storage, "backlogit.db"),
+		"effective schema admission must run before SQLite open and recovery")
 }
 
 func newA20UnsupportedWorkspace(t *testing.T) string {
