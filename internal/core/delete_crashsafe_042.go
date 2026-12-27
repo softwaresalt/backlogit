@@ -35,6 +35,10 @@ func DeleteArtifact(ctx context.Context, ws *Workspace, id string) error {
 	}()
 	ctx = lockedCtx
 
+	if err := preflightArtifactSchemaScope(ctx, ws, []string{id}); err != nil {
+		return fmt.Errorf("delete artifact: preflight artifact schema: %w", err)
+	}
+
 	filePath, err := FindArtifactPath(ctx, ws, id)
 	if err != nil {
 		return fmt.Errorf("find artifact: %w", err)

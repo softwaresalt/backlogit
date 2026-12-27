@@ -35,6 +35,10 @@ func RelocateArtifactFile(ctx context.Context, ws *Workspace, artifactType, arti
 	}()
 	ctx = lockedCtx
 
+	if err := preflightArtifactSchemaScope(ctx, ws, []string{artifactID}); err != nil {
+		return "", fmt.Errorf("preflight artifact relocation %s schema: %w", artifactID, err)
+	}
+
 	backlogitDir := WorkspaceStorageRoot(ws.RootPath)
 	registry, err := config.LoadRegistry(backlogitDir)
 	if err != nil {
