@@ -14,11 +14,13 @@ import (
 	mcplib "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"github.com/softwaresalt/backlogit/internal/config"
 	"github.com/softwaresalt/backlogit/internal/core"
 	"github.com/softwaresalt/backlogit/internal/core/templates"
 	"github.com/softwaresalt/backlogit/internal/db"
 	corerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/events"
+	"github.com/softwaresalt/backlogit/internal/models"
 	"github.com/softwaresalt/backlogit/internal/version"
 )
 
@@ -146,6 +148,9 @@ func (s *Server) InvokeTool(ctx context.Context, name string, request mcplib.Cal
 func (s *Server) executeTool(ctx context.Context, name string, req mcplib.CallToolRequest, handler mcpserver.ToolHandlerFunc) (*mcplib.CallToolResult, error) {
 	return s.coordinator.Execute(ctx, s.mcp, name, req,
 		func(ctx context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+			if refused := s.workspaceSchemaRefusal(name); refused != nil {
+				return refused, nil
+			}
 			s.workspaceDispatchMu.RLock()
 			s.workspaceMu.Lock()
 			initialized := s.Workspace != nil
@@ -165,6 +170,22 @@ func (s *Server) executeTool(ctx context.Context, name string, req mcplib.CallTo
 			}
 			return handler(ctx, req)
 		})
+}
+
+func (s *Server) workspaceSchemaRefusal(toolName string) *mcplib.CallToolResult {
+	switch toolName {
+	case "backlogit_get_version", "backlogit_schema_show", "backlogit_schema_verify":
+		return nil
+	}
+
+	requirement, err := config.ReadWorkspaceSchemaRequirementLenient(s.backlogitDir())
+	if err != nil {
+		return WorkspaceSchemaInvalid(err)
+	}
+	if requirement.ArtifactSchema > models.SupportedArtifactSchema {
+		return WorkspaceSchemaUnsupported(requirement.ArtifactSchema)
+	}
+	return nil
 }
 
 // ToolDefs returns a copy of the registered tool definitions. The returned

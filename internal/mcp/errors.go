@@ -136,6 +136,24 @@ func WorkspaceRootAmbiguous(roots []string) *mcplib.CallToolResult {
 	return mcplib.NewToolResultError(string(data))
 }
 
+// WorkspaceSchemaUnsupported returns an MCP error when the workspace requires
+// an artifact schema newer than this binary can open.
+func WorkspaceSchemaUnsupported(schema int) *mcplib.CallToolResult {
+	return makeErrorResult(
+		"workspace_schema_unsupported",
+		fmt.Sprintf("Workspace artifact schema %d is newer than this backlogit binary supports; upgrade backlogit or run schema diagnostics.", schema),
+	)
+}
+
+// WorkspaceSchemaInvalid returns an MCP error when the workspace requirement
+// record is malformed or cannot be read safely.
+func WorkspaceSchemaInvalid(err error) *mcplib.CallToolResult {
+	return makeErrorResult(
+		"workspace_schema_invalid",
+		corerrors.BoundDiagnostic(fmt.Sprintf("Workspace artifact schema requirement is invalid: %v", err)),
+	)
+}
+
 // ValidationFailed returns an MCP error for parameter validation failures.
 func ValidationFailed(detail string) *mcplib.CallToolResult {
 	return makeErrorResult("validation_failed", detail)
