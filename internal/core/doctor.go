@@ -318,7 +318,7 @@ func Doctor(ctx context.Context, ws *Workspace, opts *DoctorOptions) (*DoctorRep
 	}
 
 	if opts.FixOrphans || opts.FixArchivedFrom || opts.FixMalformed {
-		lockedCtx, globalUnlock, err := lockShipmentLifecycleGlobal(ctx, ws)
+		lockedCtx, globalUnlock, err := LockArtifactMutationLifecycle(ctx, ws)
 		if err != nil {
 			return nil, fmt.Errorf("doctor: lock shipment lifecycle before repairs: %w", err)
 		}
@@ -329,9 +329,6 @@ func Doctor(ctx context.Context, ws *Workspace, opts *DoctorOptions) (*DoctorRep
 			}
 		}()
 		ctx = lockedCtx
-		if err := recoverPendingShipmentOperations(ctx, ws); err != nil {
-			return nil, fmt.Errorf("doctor: recover pending shipment operations before repairs: %w", err)
-		}
 	}
 
 	report := &DoctorReport{

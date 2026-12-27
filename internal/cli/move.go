@@ -65,21 +65,21 @@ autoharness gate check. On a gate refusal this command exits 6 (blocked),
 				}
 			}()
 
+			lockedCtx, unlockLifecycle, err := core.LockArtifactMutationLifecycle(ctx, ws)
+			if err != nil {
+				return fmt.Errorf("move artifact: lock shipment lifecycle: %w", err)
+			}
+			defer func() {
+				if unlockErr := unlockLifecycle(); unlockErr != nil {
+					err = errors.Join(err, fmt.Errorf("move artifact: release shipment lifecycle lock: %w", unlockErr))
+				}
+			}()
+			ctx = lockedCtx
+
 			_, outcome, err := core.UpdateArtifactWithGate(ctx, ws, id, map[string]any{"status": status}, opts)
 			if err != nil {
 				return moveGateError(cmd, id, err, jsonOut)
 			}
-
-			lockedCtx, unlockLifecycle, err := core.LockArtifactMutationLifecycle(ctx, ws)
-			if err != nil {
-				return fmt.Errorf("relocate artifact: lock shipment lifecycle: %w", err)
-			}
-			defer func() {
-				if unlockErr := unlockLifecycle(); unlockErr != nil {
-					err = errors.Join(err, fmt.Errorf("relocate artifact: release shipment lifecycle lock: %w", unlockErr))
-				}
-			}()
-			ctx = lockedCtx
 
 			artifactPath, err := core.FindArtifactPath(ctx, ws, id)
 			if err != nil {

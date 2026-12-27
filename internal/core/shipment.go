@@ -299,7 +299,34 @@ func lockShipmentLifecycleGlobal(
 // acquisition. Callers must keep the returned context for the complete write
 // and release the returned unlock function when finished.
 func LockArtifactMutationLifecycle(ctx context.Context, ws *Workspace) (context.Context, func() error, error) {
-	return lockShipmentLifecycleGlobal(ctx, ws)
+	caller := shipmentLifecycleLockCaller()
+	alreadyHeld, err := validateShipmentLifecycleGlobalReentry(ctx, ws, caller)
+	if err != nil {
+		return ctx, nil, err
+	}
+	lockedCtx, unlock, err := lockShipmentLifecycleGlobalRaw(ctx, ws, caller)
+	if err != nil {
+		return ctx, nil, err
+	}
+	if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+		if unlockErr := unlock(); unlockErr != nil {
+			err = errors.Join(
+				err,
+				fmt.Errorf("release shipment lifecycle lock after workspace requirement refusal: %w", unlockErr),
+			)
+		}
+		return ctx, nil, err
+	}
+	if alreadyHeld {
+		return lockedCtx, unlock, nil
+	}
+	if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
+		if unlockErr := unlock(); unlockErr != nil {
+			err = errors.Join(err, fmt.Errorf("release shipment lifecycle lock after recovery failure: %w", unlockErr))
+		}
+		return ctx, nil, fmt.Errorf("run pending shipment recovery barrier: %w", err)
+	}
+	return lockedCtx, unlock, nil
 }
 
 func lockShipmentLifecycleGlobalWithBoundedWait(
