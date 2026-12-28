@@ -28,6 +28,7 @@ func (w *failFirstWriter) Write(p []byte) (int, error) {
 // A failed migration-summary write must not skip rehydration; the output
 // error is returned only after cache maintenance has run.
 func TestMigrateCommand_SummaryWriteFailureStillRehydrates(t *testing.T) {
+	t.Setenv("BACKLOGIT_ENABLE_LAYOUT_MIGRATION", "1")
 	root := t.TempDir()
 
 	initCmd := cli.NewRootCommand()

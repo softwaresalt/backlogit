@@ -41,7 +41,7 @@ func TestU223A26_QueueLayoutDryRunPreservesPendingRecoveryState(t *testing.T) {
 	assert.FileExists(t, journalPath, "dry-run must not finalize pending recovery")
 }
 
-func TestU223A26_QueueLayoutMigrationRejectsEscapedResumedDestination(t *testing.T) {
+func TestU223A26_QueueLayoutRollbackRejectsEscapedDestination(t *testing.T) {
 	fx := newU1Fixture(t)
 	storageRoot := workspaceStorageRoot(fx.ws)
 	legacyDir := filepath.Join(storageRoot, "tasks")
@@ -64,7 +64,7 @@ updated_at: 2026-12-28T00:00:00Z
 	statePath := filepath.Join(storageRoot, ".migration-state")
 	require.NoError(t, os.WriteFile(statePath, data, 0o600))
 
-	_, err = MigrateFlatToHierarchical(fx.ws, false)
+	err = RollbackMigration(fx.ws)
 
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "outside workspace storage")

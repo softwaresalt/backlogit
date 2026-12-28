@@ -28,18 +28,6 @@ type migrationStateEntry struct {
 	To   string `json:"to"`
 }
 
-type migrationState struct {
-	SchemaVersion int                   `json:"schema_version"`
-	Status        string                `json:"status"`
-	Moves         []migrationStateEntry `json:"moves"`
-	Pending       []migrationStateEntry `json:"pending"`
-}
-
-const (
-	migrationStateInProgress = "in_progress"
-	migrationStateCompleted  = "completed"
-)
-
 // MigrateFlatToHierarchical converts an existing flat per-type directory layout
 // to the flat .backlogit/queue/ structure.
 // When dryRun is true, no files are moved but the report reflects what would happen.
@@ -66,7 +54,7 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 		return nil, fmt.Errorf("read workspace dir: %w", err)
 	}
 
-	var discoveredMoves []migrationStateEntry
+	var moves []migrationStateEntry
 
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == "queue" || entry.Name() == "archive" || entry.Name()[0] == '.' {
@@ -86,48 +74,8 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 			}
 			from := filepath.Join(srcDir, f.Name())
 			to := filepath.Join(queueDir, f.Name())
-			discoveredMoves = append(discoveredMoves, migrationStateEntry{From: from, To: to})
+			moves = append(moves, migrationStateEntry{From: from, To: to})
 		}
-	}
-
-	stateExists := false
-	state := migrationState{}
-	stateData, stateErr := os.ReadFile(statePath)
-	switch {
-	case stateErr == nil:
-		stateExists = true
-		state, err = decodeMigrationState(stateData)
-		if err != nil {
-			return nil, fmt.Errorf("parse existing migration state: %w", err)
-		}
-	case os.IsNotExist(stateErr):
-	default:
-		return nil, fmt.Errorf("read existing migration state: %w", stateErr)
-	}
-
-	moves := discoveredMoves
-	changedState := false
-	switch {
-	case !stateExists:
-		state = migrationState{
-			SchemaVersion: 1,
-			Status:        migrationStateInProgress,
-			Moves:         append([]migrationStateEntry(nil), discoveredMoves...),
-			Pending:       append([]migrationStateEntry(nil), discoveredMoves...),
-		}
-		changedState = true
-	case state.Status == migrationStateInProgress:
-		moves = append([]migrationStateEntry(nil), state.Pending...)
-	case state.Status == migrationStateCompleted:
-		moves = append([]migrationStateEntry(nil), discoveredMoves...)
-		if len(moves) > 0 {
-			state.Status = migrationStateInProgress
-			state.Moves = appendUniqueMigrationMoves(state.Moves, moves)
-			state.Pending = append([]migrationStateEntry(nil), moves...)
-			changedState = true
-		}
-	default:
-		return nil, fmt.Errorf("parse existing migration state: unsupported status %q", state.Status)
 	}
 
 	artifactIDs, err := preflightMigrationMoves(ws, moves)
@@ -148,34 +96,18 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 
 	if !dryRun {
 		queueDir := filepath.Join(backlogDir, "queue")
-		if changedState {
-			if err := writeMigrationState(statePath, state); err != nil {
-				return nil, err
-			}
-		}
 		for _, move := range moves {
 			if err := os.MkdirAll(queueDir, 0o755); err != nil {
 				return nil, fmt.Errorf("mkdir %s: %w", queueDir, err)
 			}
-			if _, err := os.Stat(move.From); err != nil {
-				if os.IsNotExist(err) {
-					if _, targetErr := os.Stat(move.To); targetErr == nil {
-						continue
-					}
-				}
-				return nil, fmt.Errorf("inspect migration source %s: %w", move.From, err)
-			}
 			if err := os.Rename(move.From, move.To); err != nil {
-				return nil, fmt.Errorf("move %s: %w", filepath.Base(move.From), err)
+				report.Errors = append(report.Errors, fmt.Sprintf("move %s: %v", filepath.Base(move.From), err))
+				continue
 			}
 			report.FilesMoved++
 		}
-		if state.Status == migrationStateInProgress {
-			state.Status = migrationStateCompleted
-			state.Pending = nil
-			if err := writeMigrationState(statePath, state); err != nil {
-				return nil, err
-			}
+		if err := writeMigrationState(statePath, moves); err != nil {
+			return nil, err
 		}
 	} else {
 		report.FilesMoved = len(moves)
@@ -235,14 +167,12 @@ func RollbackMigration(ws *Workspace) error {
 		return fmt.Errorf("read migration state: %w", err)
 	}
 
-	state, err := decodeMigrationState(data)
-	if err != nil {
+	var moves []migrationStateEntry
+	if err := json.Unmarshal(data, &moves); err != nil {
 		return fmt.Errorf("parse migration state: %w", err)
 	}
-	pendingMoves, completedMoves := partitionMigrationRollbackMoves(state)
-	moves := appendUniqueMigrationMoves(state.Moves, state.Pending)
 
-	artifactIDs, err := preflightMigrationRollbackMoveSets(ws, pendingMoves, completedMoves)
+	artifactIDs, err := preflightMigrationRollbackMoves(ws, moves)
 	if err != nil {
 		return err
 	}
@@ -252,7 +182,7 @@ func RollbackMigration(ws *Workspace) error {
 	}
 	defer func() { _ = artifactUnlock() }()
 	lockedCtx = artifactCtx
-	if _, err := preflightMigrationRollbackMoveSets(ws, pendingMoves, completedMoves); err != nil {
+	if _, err := preflightMigrationRollbackMoves(ws, moves); err != nil {
 		return err
 	}
 
@@ -269,28 +199,9 @@ func RollbackMigration(ws *Workspace) error {
 	return os.Remove(statePath)
 }
 
-func partitionMigrationRollbackMoves(
-	state migrationState,
-) (pendingMoves, completedMoves []migrationStateEntry) {
-	pendingMoves = append([]migrationStateEntry(nil), state.Pending...)
-	pendingCounts := make(map[migrationStateEntry]int, len(pendingMoves))
-	for _, move := range pendingMoves {
-		pendingCounts[move]++
-	}
-
-	completedMoves = make([]migrationStateEntry, 0, len(state.Moves))
-	for _, move := range state.Moves {
-		if pendingCounts[move] > 0 {
-			pendingCounts[move]--
-			continue
-		}
-		completedMoves = append(completedMoves, move)
-	}
-	return pendingMoves, completedMoves
-}
-
 func preflightMigrationMoves(ws *Workspace, moves []migrationStateEntry) ([]string, error) {
 	ids := make([]string, 0, len(moves))
+	destinations := make(map[string]struct{}, len(moves))
 	for _, move := range moves {
 		if err := validateMigrationPlanPath(ws, move.From); err != nil {
 			return nil, fmt.Errorf("validate queue layout migration source %s: %w", move.From, err)
@@ -298,17 +209,14 @@ func preflightMigrationMoves(ws *Workspace, moves []migrationStateEntry) ([]stri
 		if err := validateMigrationPlanPath(ws, move.To); err != nil {
 			return nil, fmt.Errorf("validate queue layout migration destination %s: %w", move.To, err)
 		}
-		sourceExists := true
+		if _, exists := destinations[move.To]; exists {
+			return nil, fmt.Errorf("queue layout migration destination %s is planned more than once: %w",
+				move.To, blerrors.ErrValidation)
+		}
+		destinations[move.To] = struct{}{}
 		raw, err := os.ReadFile(move.From)
 		if err != nil {
-			if !os.IsNotExist(err) {
-				return nil, fmt.Errorf("read queue layout migration source %s: %w", move.From, err)
-			}
-			sourceExists = false
-			raw, err = os.ReadFile(move.To)
-			if err != nil {
-				return nil, fmt.Errorf("read migrated queue layout destination %s: %w", move.To, err)
-			}
+			return nil, fmt.Errorf("read queue layout migration source %s: %w", move.From, err)
 		}
 		frontmatter, _, err := models.ParseFrontmatter(string(raw))
 		if err != nil {
@@ -321,11 +229,7 @@ func preflightMigrationMoves(ws *Workspace, moves []migrationStateEntry) ([]stri
 		ids = append(ids, id)
 		_, targetErr := os.Stat(move.To)
 		switch {
-		case targetErr == nil && !sourceExists:
 		case targetErr == nil:
-			if err := preflightArtifactSchemaPath(move.To); err != nil {
-				return nil, fmt.Errorf("preflight queue layout migration destination %s: %w", move.To, err)
-			}
 			return nil, fmt.Errorf("queue layout migration destination %s is occupied: %w",
 				move.To, blerrors.ErrValidation)
 		case os.IsNotExist(targetErr):
@@ -336,60 +240,8 @@ func preflightMigrationMoves(ws *Workspace, moves []migrationStateEntry) ([]stri
 	return uniqueNonEmptyStrings(ids), nil
 }
 
-func decodeMigrationState(data []byte) (migrationState, error) {
-	var state migrationState
-	if err := json.Unmarshal(data, &state); err == nil && state.SchemaVersion != 0 {
-		switch state.Status {
-		case migrationStateInProgress:
-			return state, nil
-		case migrationStateCompleted:
-			return state, nil
-		default:
-			return migrationState{}, fmt.Errorf("unsupported migration state status %q", state.Status)
-		}
-	}
-	var moves []migrationStateEntry
-	if err := json.Unmarshal(data, &moves); err != nil {
-		return migrationState{}, err
-	}
-	status := migrationStateInProgress
-	pending := moves
-	completed := len(moves) > 0
-	for _, move := range moves {
-		_, sourceErr := os.Stat(move.From)
-		_, destinationErr := os.Stat(move.To)
-		if !os.IsNotExist(sourceErr) || destinationErr != nil {
-			completed = false
-			break
-		}
-	}
-	if completed {
-		status = migrationStateCompleted
-		pending = nil
-	}
-	return migrationState{
-		SchemaVersion: 1,
-		Status:        status,
-		Moves:         moves,
-		Pending:       pending,
-	}, nil
-}
-
-func appendUniqueMigrationMoves(existing, additions []migrationStateEntry) []migrationStateEntry {
-	seen := make(map[migrationStateEntry]struct{}, len(existing)+len(additions))
-	merged := make([]migrationStateEntry, 0, len(existing)+len(additions))
-	for _, move := range append(existing, additions...) {
-		if _, ok := seen[move]; ok {
-			continue
-		}
-		seen[move] = struct{}{}
-		merged = append(merged, move)
-	}
-	return merged
-}
-
-func writeMigrationState(path string, state migrationState) error {
-	data, err := json.Marshal(state)
+func writeMigrationState(path string, moves []migrationStateEntry) error {
+	data, err := json.Marshal(moves)
 	if err != nil {
 		return fmt.Errorf("marshal migration state: %w", err)
 	}
@@ -404,28 +256,12 @@ func writeMigrationState(path string, state migrationState) error {
 	return nil
 }
 
-func preflightMigrationRollbackMoveSets(
-	ws *Workspace,
-	pendingMoves []migrationStateEntry,
-	completedMoves []migrationStateEntry,
-) ([]string, error) {
-	pendingIDs, err := preflightMigrationRollbackMoves(ws, pendingMoves, true)
-	if err != nil {
-		return nil, err
-	}
-	completedIDs, err := preflightMigrationRollbackMoves(ws, completedMoves, false)
-	if err != nil {
-		return nil, err
-	}
-	return uniqueNonEmptyStrings(append(pendingIDs, completedIDs...)), nil
-}
-
 func preflightMigrationRollbackMoves(
 	ws *Workspace,
 	moves []migrationStateEntry,
-	failOnBothMissing bool,
 ) ([]string, error) {
 	ids := make([]string, 0, len(moves))
+	destinations := make(map[string]struct{}, len(moves))
 	for _, move := range moves {
 		if err := validateMigrationPlanPath(ws, move.From); err != nil {
 			return nil, fmt.Errorf("validate queue layout rollback destination %s: %w", move.From, err)
@@ -433,19 +269,14 @@ func preflightMigrationRollbackMoves(
 		if err := validateMigrationPlanPath(ws, move.To); err != nil {
 			return nil, fmt.Errorf("validate queue layout rollback source %s: %w", move.To, err)
 		}
+		if _, exists := destinations[move.From]; exists {
+			return nil, fmt.Errorf("queue layout rollback destination %s is planned more than once: %w",
+				move.From, blerrors.ErrValidation)
+		}
+		destinations[move.From] = struct{}{}
 		if _, err := os.Stat(move.To); err != nil {
 			if os.IsNotExist(err) {
-				if _, fromErr := os.Stat(move.From); os.IsNotExist(fromErr) {
-					if failOnBothMissing {
-						return nil, fmt.Errorf(
-							"queue layout rollback source %s and destination %s are both absent: %w",
-							move.To,
-							move.From,
-							blerrors.ErrValidation,
-						)
-					}
-					continue
-				} else if fromErr != nil {
+				if _, fromErr := os.Stat(move.From); fromErr != nil && !os.IsNotExist(fromErr) {
 					return nil, fmt.Errorf("inspect queue layout rollback destination %s: %w", move.From, fromErr)
 				}
 				continue
@@ -466,9 +297,8 @@ func preflightMigrationRollbackMoves(
 		id, _ := frontmatter["id"].(string)
 		ids = append(ids, id)
 		if _, err := os.Stat(move.From); err == nil {
-			if err := preflightArtifactSchemaPath(move.From); err != nil {
-				return nil, fmt.Errorf("preflight queue layout rollback destination %s: %w", move.From, err)
-			}
+			return nil, fmt.Errorf("queue layout rollback destination %s is occupied: %w",
+				move.From, blerrors.ErrValidation)
 		} else if !os.IsNotExist(err) {
 			return nil, fmt.Errorf("inspect queue layout rollback destination %s: %w", move.From, err)
 		}
