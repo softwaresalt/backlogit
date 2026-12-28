@@ -346,6 +346,15 @@ func lockShipmentLifecycleGlobalWithBoundedWait(
 	if alreadyHeld {
 		return lockedCtx, unlock, nil
 	}
+	if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+		if unlockErr := unlock(); unlockErr != nil {
+			err = errors.Join(
+				err,
+				fmt.Errorf("release shipment lifecycle lock after workspace requirement refusal: %w", unlockErr),
+			)
+		}
+		return ctx, nil, err
+	}
 	if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
 		if unlockErr := unlock(); unlockErr != nil {
 			err = errors.Join(err, fmt.Errorf("release shipment lifecycle lock after recovery failure: %w", unlockErr))

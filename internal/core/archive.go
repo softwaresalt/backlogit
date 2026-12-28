@@ -439,9 +439,12 @@ func lockArchiveGovernance(
 
 	// Archive owns the pending-recovery placement: acquire the raw global lock
 	// without the wrapper's automatic recovery barrier, validate the archive
-	// scope, then run recovery explicitly. The schema check is repeated below
-	// after the artifact locks are held so a concurrent replacement is still
-	// refused.
+	// effective workspace requirement, then run recovery explicitly. Scope
+	// validation is repeated below after the artifact locks are held.
+	alreadyHeld, err := validateShipmentLifecycleGlobalReentry(ctx, ws, shipmentLifecycleLockCaller())
+	if err != nil {
+		return ctx, nil, fmt.Errorf("validate shipment lifecycle lock reentry for archive %s: %w", itemID, err)
+	}
 	lockedCtx, globalUnlock, err := lockShipmentLifecycleGlobalRaw(ctx, ws, shipmentLifecycleLockCaller())
 	if err != nil {
 		return ctx, nil, fmt.Errorf("lock shipment lifecycle: %w", err)
@@ -452,6 +455,11 @@ func lockArchiveGovernance(
 			_ = globalUnlock()
 		}
 	}()
+	if !alreadyHeld {
+		if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+			return ctx, nil, err
+		}
+	}
 
 	preflightScopeIDs := []string{itemID}
 	if cascade {
@@ -463,8 +471,10 @@ func lockArchiveGovernance(
 		return ctx, nil, err
 	}
 
-	if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
-		return ctx, nil, fmt.Errorf("recover pending shipment operations before archive %s: %w", itemID, err)
+	if !alreadyHeld {
+		if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
+			return ctx, nil, fmt.Errorf("recover pending shipment operations before archive %s: %w", itemID, err)
+		}
 	}
 
 	scopeIDs := []string{itemID}
@@ -1705,6 +1715,10 @@ func lockAutoArchiveSet(
 	terminalSet map[string]struct{},
 	threshold time.Time,
 ) (context.Context, []autoArchiveTarget, []autoArchiveSnapshot, func() error, error) {
+	alreadyHeld, err := validateShipmentLifecycleGlobalReentry(ctx, ws, shipmentLifecycleLockCaller())
+	if err != nil {
+		return ctx, nil, nil, nil, fmt.Errorf("validate shipment lifecycle lock reentry for auto-archive: %w", err)
+	}
 	lockedCtx, globalUnlock, err := lockShipmentLifecycleGlobalRaw(ctx, ws, shipmentLifecycleLockCaller())
 	if err != nil {
 		return ctx, nil, nil, nil, fmt.Errorf("lock lifecycle global: %w", err)
@@ -1715,9 +1729,16 @@ func lockAutoArchiveSet(
 			_ = globalUnlock()
 		}
 	}()
+	if !alreadyHeld {
+		if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+			return ctx, nil, nil, nil, err
+		}
+	}
 
-	if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
-		return ctx, nil, nil, nil, fmt.Errorf("recover pending shipment operations: %w", err)
+	if !alreadyHeld {
+		if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
+			return ctx, nil, nil, nil, fmt.Errorf("recover pending shipment operations: %w", err)
+		}
 	}
 
 	targets, err := queryAutoArchiveTargets(lockedCtx, database, terminalSet, threshold)

@@ -473,7 +473,17 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 			persistArtifactPreLockHook(id)
 		}
 	}
-	lockedCtx, releaseArtifactLocks, lockErr := lockArtifactMutations(ctx, ws, itemIDs)
+	lockedLifecycleCtx, releaseLifecycle, err := LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return nil, fmt.Errorf("lock artifact mutation lifecycle for bulk update: %w", err)
+	}
+	defer func() {
+		if unlockErr := releaseLifecycle(); unlockErr != nil {
+			slog.WarnContext(ctx, "release lifecycle lock after bulk update", "error", unlockErr)
+		}
+	}()
+
+	lockedCtx, releaseArtifactLocks, lockErr := lockArtifactMutations(lockedLifecycleCtx, ws, itemIDs)
 	if lockErr != nil {
 		return nil, fmt.Errorf("lock artifacts for bulk update: %w", lockErr)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/softwaresalt/backlogit/internal/config"
 	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/hooks"
+	"github.com/softwaresalt/backlogit/internal/models"
 )
 
 func requireEncodedArtifactSchema2AfterOpen(t *testing.T, ws *Workspace) {
@@ -244,42 +245,75 @@ func TestU223A21_LifecycleSchemaRefusalPrecedesPendingRecovery(t *testing.T) {
 				return err
 			},
 		},
+		{
+			name: "auto archive",
+			run: func(t *testing.T, ws *Workspace, _, _ string) error {
+				t.Helper()
+				_, err := AutoArchive(t.Context(), ws.DB, ws, expiredAutoArchivePolicy())
+				return err
+			},
+		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ws := setupShipmentWorkspace(t)
-			item, err := CreateArtifact(t.Context(), ws, "A21 archive target", "feature")
-			require.NoError(t, err)
-			shipment, err := CreateShipment(t.Context(), ws, "A21 pending recovery", nil)
-			require.NoError(t, err)
-			_, err = ClaimShipment(t.Context(), ws, shipment.ID)
-			require.NoError(t, err)
-			_, err = BlockShipment(t.Context(), ws, shipment.ID, BlockOptions{Reason: "leave pending recovery"})
-			require.NoError(t, err)
+	requirements := []struct {
+		name  string
+		apply func(t *testing.T, ws *Workspace)
+	}{
+		{
+			name: "schema record",
+			apply: func(t *testing.T, ws *Workspace) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(
+					filepath.Join(workspaceStorageRoot(ws), config.ArtifactSchemaRecordFilename),
+					[]byte("contract_format: \"1\"\nartifact_schema: 2\n"),
+					0o600,
+				))
+			},
+		},
+		{
+			name: "bug level",
+			apply: func(t *testing.T, ws *Workspace) {
+				t.Helper()
+				requireEncodedArtifactSchema2AfterOpen(t, ws)
+			},
+		},
+	}
 
-			journals, err := filepath.Glob(filepath.Join(
-				workspaceStorageRoot(ws),
-				"ops",
-				"shipment-operation-*.json",
-			))
-			require.NoError(t, err)
-			require.Len(t, journals, 1)
-			require.NoError(t, os.WriteFile(journals[0], []byte("{invalid pending journal"), 0o644))
+	for _, requirement := range requirements {
+		for _, tt := range tests {
+			t.Run(requirement.name+"/"+tt.name, func(t *testing.T) {
+				ws := setupShipmentWorkspace(t)
+				item, err := CreateArtifact(t.Context(), ws, "A21 archive target", "feature")
+				require.NoError(t, err)
+				item.Status = models.StatusDone
+				item.UpdatedAt = time.Now().Add(-48 * time.Hour)
+				require.NoError(t, persistArtifact(t.Context(), ws, item, false))
+				shipment, err := CreateShipment(t.Context(), ws, "A21 pending recovery", nil)
+				require.NoError(t, err)
+				_, err = ClaimShipment(t.Context(), ws, shipment.ID)
+				require.NoError(t, err)
+				_, err = BlockShipment(t.Context(), ws, shipment.ID, BlockOptions{Reason: "leave pending recovery"})
+				require.NoError(t, err)
 
-			require.NoError(t, os.WriteFile(
-				filepath.Join(workspaceStorageRoot(ws), config.ArtifactSchemaRecordFilename),
-				[]byte("contract_format: \"1\"\nartifact_schema: 2\n"),
-				0o600,
-			))
-			before := snapshotA21DurableState(t, ws)
+				journals, err := filepath.Glob(filepath.Join(
+					workspaceStorageRoot(ws),
+					"ops",
+					"shipment-operation-*.json",
+				))
+				require.NoError(t, err)
+				require.Len(t, journals, 1)
+				require.NoError(t, os.WriteFile(journals[0], []byte("{invalid pending journal"), 0o644))
 
-			err = tt.run(t, ws, shipment.ID, item.ID)
+				requirement.apply(t, ws)
+				before := snapshotA21DurableState(t, ws)
 
-			require.ErrorIs(t, err, blerrors.ErrWorkspaceSchemaUnsupported)
-			assert.Equal(t, before, snapshotA21DurableState(t, ws),
-				"workspace schema refusal must leave pending recovery and durable state unchanged")
-		})
+				err = tt.run(t, ws, shipment.ID, item.ID)
+
+				require.ErrorIs(t, err, blerrors.ErrWorkspaceSchemaUnsupported)
+				assert.Equal(t, before, snapshotA21DurableState(t, ws),
+					"workspace schema refusal must leave pending recovery and durable state unchanged")
+			})
+		}
 	}
 }
 
