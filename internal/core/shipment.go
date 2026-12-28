@@ -2660,7 +2660,15 @@ func restoreArtifactPreimageFile(
 			return fmt.Errorf("snapshot current artifact: %w", snapshotErr)
 		}
 	}
-	if err := validateRawArtifactPreimageSchema(frontmatter, existingSnapshot); err != nil {
+	targetSnapshot, err := snapshotFile(targetPath)
+	if err != nil {
+		return fmt.Errorf("snapshot restoration destination: %w", err)
+	}
+	validationSnapshot := existingSnapshot
+	if filepath.Clean(targetPath) != filepath.Clean(existingSnapshot.Path) {
+		validationSnapshot = targetSnapshot
+	}
+	if err := validateRawArtifactPreimageSchema(frontmatter, validationSnapshot); err != nil {
 		return fmt.Errorf("validate raw preimage schema: %w", err)
 	}
 	if err := probeRawArtifactPreimageWrite(ws, artifact, targetPath); err != nil {

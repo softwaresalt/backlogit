@@ -115,6 +115,18 @@ func readEncodedArtifactSchema(workspacePath string) (int, error) {
 		return 1, nil
 	}
 	mapping := document.Content[0]
+	bugLevelCount := 0
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == "bug_level" {
+			bugLevelCount++
+		}
+	}
+	if bugLevelCount > 1 {
+		return 0, fmt.Errorf(
+			"duplicate workspace bug_level key: %w",
+			ErrWorkspaceSchemaUnsupported,
+		)
+	}
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value != "bug_level" {
 			continue

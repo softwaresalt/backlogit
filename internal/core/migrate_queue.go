@@ -90,15 +90,6 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 
 	if !dryRun {
 		queueDir := filepath.Join(backlogDir, "queue")
-		for _, move := range moves {
-			if err := os.MkdirAll(queueDir, 0o755); err != nil {
-				return nil, fmt.Errorf("mkdir %s: %w", queueDir, err)
-			}
-			if err := os.Rename(move.From, move.To); err != nil {
-				return nil, fmt.Errorf("move %s: %w", filepath.Base(move.From), err)
-			}
-			report.FilesMoved++
-		}
 		statePath := filepath.Join(backlogDir, ".migration-state")
 		data, err := json.Marshal(moves)
 		if err != nil {
@@ -109,8 +100,17 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 			return nil, fmt.Errorf("write migration state: %w", err)
 		}
 		if err := os.Rename(tmpPath, statePath); err != nil {
-			os.Remove(tmpPath) //nolint:errcheck
+			_ = os.Remove(tmpPath)
 			return nil, fmt.Errorf("commit migration state: %w", err)
+		}
+		for _, move := range moves {
+			if err := os.MkdirAll(queueDir, 0o755); err != nil {
+				return nil, fmt.Errorf("mkdir %s: %w", queueDir, err)
+			}
+			if err := os.Rename(move.From, move.To); err != nil {
+				return nil, fmt.Errorf("move %s: %w", filepath.Base(move.From), err)
+			}
+			report.FilesMoved++
 		}
 	} else {
 		report.FilesMoved = len(moves)

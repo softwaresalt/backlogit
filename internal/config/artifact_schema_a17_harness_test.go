@@ -201,3 +201,16 @@ func TestU223A17_ContractFormatRequiresStringYAMLTag(t *testing.T) {
 		})
 	}
 }
+
+func TestU223A17_RejectsDuplicateBugLevelKeys(t *testing.T) {
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(workspace, "config.yaml"),
+		[]byte("bug_level: 3\nbug_level: 3-schema2\n"),
+		0o600,
+	))
+
+	_, err := ReadArtifactSchemaRecordLenient(workspace)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrWorkspaceSchemaUnsupported), err)
+}
