@@ -202,3 +202,26 @@ required by the governed protocol.
 * `223.024-T` completed at final fix `b45c7268`; review `READY`.
 * `223.026-T` completed at final fix `c4edff7a`; review `READY`.
 * `223.025-T` completed at `01267db3`; review `READY`.
+
+## Branch completion summary
+
+* All 28 task members of shipment `224-S` are terminal `done`
+* Wave schedule completed through the final A23 verification matrix
+* Current implementation adds the artifact schema stamp, rewrite refusal,
+  effective workspace requirement, 30-second lifecycle-global wait, and
+  write-gate coverage for locked and previously unlocked writers
+* The allocator remains held through create publication under the required
+  lifecycle global to allocator to C to B lock order
+* The Stage plan amendment is committed in `dd3901c2`
+* Branch quality remediation commit `67b075b5` corrected prehook concurrency,
+  standalone B-only locking, history refresh, and stamp-aware goldens
+* Final whole-branch implementation review is `READY` at `b8fb070f`,
+  P0/P1/P2/P3 = `0/0/0/0`
+* Dirty-tree full-suite failures were attributable to protected WIP in
+  `.github`, `.gsd`, `start.ps1`, and toolchain/manifest surfaces; clean
+  checkout CI remains authoritative
+* Full local compile, vet, format, pinned lint, build, and all scoped release
+  tests passed
+* Runtime follow-up from task review: execute the Unix no-follow artifact
+  schema reader path on a Unix runner; Windows runtime passed
+* No release tag is part of `224-S`
