@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 )
 
 func TestU223A17_WorkspaceSchemaRecordDeclarationShape(t *testing.T) {
@@ -213,4 +215,38 @@ func TestU223A17_RejectsDuplicateBugLevelKeys(t *testing.T) {
 	_, err := ReadArtifactSchemaRecordLenient(workspace)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, ErrWorkspaceSchemaUnsupported), err)
+}
+
+func TestU223A17_EncodedRequirementReaderRejectsBypassValues(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		config string
+	}{
+		{
+			name:   "YAML merge key",
+			config: "<<: {bug_level: 3-schema2}\n",
+		},
+		{
+			name:   "unsupported encoded level",
+			config: "bug_level: 4-schema1\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			workspace := t.TempDir()
+			require.NoError(t, os.WriteFile(
+				filepath.Join(workspace, "config.yaml"),
+				[]byte(tt.config),
+				0o600,
+			))
+
+			_, err := ReadArtifactSchemaRecordLenient(workspace)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, blerrors.ErrValidation)
+		})
+	}
 }

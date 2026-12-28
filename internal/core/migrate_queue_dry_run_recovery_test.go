@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,6 +39,65 @@ func TestU223A26_QueueLayoutDryRunPreservesPendingRecoveryState(t *testing.T) {
 	assert.Equal(t, before, snapshotA26DryRunState(t, fx.ws),
 		"dry-run must preserve pending recovery and every other durable file byte-for-byte")
 	assert.FileExists(t, journalPath, "dry-run must not finalize pending recovery")
+}
+
+func TestU223A26_QueueLayoutMigrationRejectsEscapedResumedDestination(t *testing.T) {
+	fx := newU1Fixture(t)
+	storageRoot := workspaceStorageRoot(fx.ws)
+	legacyDir := filepath.Join(storageRoot, "tasks")
+	require.NoError(t, os.MkdirAll(legacyDir, 0o755))
+	source := filepath.Join(legacyDir, "escape.md")
+	require.NoError(t, os.WriteFile(source, []byte(`---
+id: MIGRATION-ESCAPE
+artifact_type: task
+artifact_schema: 1
+status: queued
+title: Escape
+created_at: 2026-12-28T00:00:00Z
+updated_at: 2026-12-28T00:00:00Z
+---
+`), 0o600))
+	outside := filepath.Join(t.TempDir(), "escape.md")
+	state := []migrationStateEntry{{From: source, To: outside}}
+	data, err := json.Marshal(state)
+	require.NoError(t, err)
+	statePath := filepath.Join(storageRoot, ".migration-state")
+	require.NoError(t, os.WriteFile(statePath, data, 0o600))
+
+	_, err = MigrateFlatToHierarchical(fx.ws, false)
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "outside workspace storage")
+	assert.FileExists(t, source)
+	assert.NoFileExists(t, outside)
+	assert.FileExists(t, statePath, "refusal must preserve the journal for recovery")
+}
+
+func TestU223A26_QueueLayoutMigrationRejectsRedirectedPlanPath(t *testing.T) {
+	fx := newU1Fixture(t)
+	storageRoot := workspaceStorageRoot(fx.ws)
+	outside := t.TempDir()
+	redirect := filepath.Join(storageRoot, "queue", "redirect")
+	require.NoError(t, os.MkdirAll(filepath.Dir(redirect), 0o755))
+	if err := os.Symlink(outside, redirect); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	for _, test := range []struct {
+		candidate string
+		message   string
+	}{
+		{filepath.Join(redirect, "artifact.md"), "redirected component"},
+		{
+			redirect + string(filepath.Separator) + ".." + string(filepath.Separator) + "artifact.md",
+			"is not clean",
+		},
+	} {
+		err := validateMigrationPlanPath(fx.ws, test.candidate)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, test.message)
+	}
+	assert.DirExists(t, outside)
 }
 
 func snapshotA26DryRunState(t *testing.T, ws *Workspace) map[string]string {

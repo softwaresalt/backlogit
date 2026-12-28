@@ -117,6 +117,12 @@ func readEncodedArtifactSchema(workspacePath string) (int, error) {
 	mapping := document.Content[0]
 	bugLevelCount := 0
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == "<<" {
+			return 0, fmt.Errorf(
+				"workspace config YAML merge keys are not supported: %w",
+				blerrors.ErrValidation,
+			)
+		}
 		if mapping.Content[i].Value == "bug_level" {
 			bugLevelCount++
 		}
@@ -145,9 +151,16 @@ func readEncodedArtifactSchema(workspacePath string) (int, error) {
 		if value.Tag != "!!str" {
 			return 0, fmt.Errorf("bug_level must be an integer or N-schemaM: %w", blerrors.ErrValidation)
 		}
-		_, schema, err := parseBugLevelSchemaEncoding(value.Value)
+		level, schema, err := parseBugLevelSchemaEncoding(value.Value)
 		if err != nil {
 			return 0, fmt.Errorf("parse encoded workspace artifact schema requirement: %w", err)
+		}
+		if level != 2 && level != 3 {
+			return 0, fmt.Errorf(
+				"parse encoded workspace artifact schema requirement: unsupported bug_level %d: %w",
+				level,
+				blerrors.ErrValidation,
+			)
 		}
 		return schema, nil
 	}

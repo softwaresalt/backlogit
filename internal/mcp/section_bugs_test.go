@@ -8,6 +8,9 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"testing"
@@ -189,6 +192,58 @@ func TestHandleCreateItem_WithSections_WritesContent(t *testing.T) {
 		"file should contain the description section content")
 	assert.Contains(t, content, "Must pass all tests",
 		"file should contain the acceptance-criteria section content")
+}
+
+func TestHandleCreateItem_WithSections_PreservesDurabilityErrors(t *testing.T) {
+	t.Parallel()
+
+	file, err := parser.ParseFile(token.NewFileSet(), "tools.go", nil, 0)
+	require.NoError(t, err)
+
+	foundDomainError := false
+	for _, declaration := range file.Decls {
+		function, ok := declaration.(*ast.FuncDecl)
+		if !ok || function.Name.Name != "handleCreateItem" {
+			continue
+		}
+		ast.Inspect(function.Body, func(node ast.Node) bool {
+			branch, ok := node.(*ast.IfStmt)
+			if !ok {
+				return true
+			}
+			init, ok := branch.Init.(*ast.AssignStmt)
+			if !ok || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
+				return true
+			}
+			call, ok := init.Rhs[0].(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			identifier, ok := call.Fun.(*ast.Ident)
+			if !ok || identifier.Name != "writeSectionsToFile" {
+				return true
+			}
+			ast.Inspect(branch.Body, func(bodyNode ast.Node) bool {
+				statement, ok := bodyNode.(*ast.ReturnStmt)
+				if !ok || len(statement.Results) == 0 {
+					return true
+				}
+				resultCall, ok := statement.Results[0].(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				resultIdentifier, ok := resultCall.Fun.(*ast.Ident)
+				if ok && resultIdentifier.Name == "domainError" {
+					foundDomainError = true
+				}
+				return true
+			})
+			return true
+		})
+	}
+
+	assert.True(t, foundDomainError,
+		"create-item section failures must preserve structured durability classification")
 }
 
 // Test for writeSectionsToFile mixed case: one section already exists in the

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/models"
@@ -45,6 +46,9 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 
 	backlogDir := workspaceStorageRoot(ws)
 	statePath := filepath.Join(backlogDir, ".migration-state")
+	if err := validateMigrationPlanPath(ws, statePath); err != nil {
+		return nil, fmt.Errorf("validate queue layout migration state path: %w", err)
+	}
 	entries, err := os.ReadDir(backlogDir)
 	if err != nil {
 		return nil, fmt.Errorf("read workspace dir: %w", err)
@@ -89,7 +93,7 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 		return nil, fmt.Errorf("read existing migration state: %w", stateErr)
 	}
 
-	artifactIDs, err := preflightMigrationMoves(moves)
+	artifactIDs, err := preflightMigrationMoves(ws, moves)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +105,7 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 	lockedCtx = artifactCtx
 	// Re-run schema preflight after B is held so standalone section and size
 	// writers cannot replace a checked source before the rename.
-	if _, err := preflightMigrationMoves(moves); err != nil {
+	if _, err := preflightMigrationMoves(ws, moves); err != nil {
 		return nil, err
 	}
 
@@ -185,6 +189,9 @@ func RollbackMigration(ws *Workspace) error {
 	}()
 
 	statePath := filepath.Join(workspaceStorageRoot(ws), ".migration-state")
+	if err := validateMigrationPlanPath(ws, statePath); err != nil {
+		return fmt.Errorf("validate queue layout migration state path: %w", err)
+	}
 	data, err := os.ReadFile(statePath)
 	if os.IsNotExist(err) {
 		return nil
@@ -198,7 +205,7 @@ func RollbackMigration(ws *Workspace) error {
 		return fmt.Errorf("parse migration state: %w", err)
 	}
 
-	artifactIDs, err := preflightMigrationRollbackMoves(moves)
+	artifactIDs, err := preflightMigrationRollbackMoves(ws, moves)
 	if err != nil {
 		return err
 	}
@@ -208,7 +215,7 @@ func RollbackMigration(ws *Workspace) error {
 	}
 	defer func() { _ = artifactUnlock() }()
 	lockedCtx = artifactCtx
-	if _, err := preflightMigrationRollbackMoves(moves); err != nil {
+	if _, err := preflightMigrationRollbackMoves(ws, moves); err != nil {
 		return err
 	}
 
@@ -225,9 +232,15 @@ func RollbackMigration(ws *Workspace) error {
 	return os.Remove(statePath)
 }
 
-func preflightMigrationMoves(moves []migrationStateEntry) ([]string, error) {
+func preflightMigrationMoves(ws *Workspace, moves []migrationStateEntry) ([]string, error) {
 	ids := make([]string, 0, len(moves))
 	for _, move := range moves {
+		if err := validateMigrationPlanPath(ws, move.From); err != nil {
+			return nil, fmt.Errorf("validate queue layout migration source %s: %w", move.From, err)
+		}
+		if err := validateMigrationPlanPath(ws, move.To); err != nil {
+			return nil, fmt.Errorf("validate queue layout migration destination %s: %w", move.To, err)
+		}
 		sourceExists := true
 		raw, err := os.ReadFile(move.From)
 		if err != nil {
@@ -266,9 +279,15 @@ func preflightMigrationMoves(moves []migrationStateEntry) ([]string, error) {
 	return uniqueNonEmptyStrings(ids), nil
 }
 
-func preflightMigrationRollbackMoves(moves []migrationStateEntry) ([]string, error) {
+func preflightMigrationRollbackMoves(ws *Workspace, moves []migrationStateEntry) ([]string, error) {
 	ids := make([]string, 0, len(moves))
 	for _, move := range moves {
+		if err := validateMigrationPlanPath(ws, move.From); err != nil {
+			return nil, fmt.Errorf("validate queue layout rollback destination %s: %w", move.From, err)
+		}
+		if err := validateMigrationPlanPath(ws, move.To); err != nil {
+			return nil, fmt.Errorf("validate queue layout rollback source %s: %w", move.To, err)
+		}
 		if _, err := os.Stat(move.To); err != nil {
 			if os.IsNotExist(err) {
 				continue
@@ -297,4 +316,79 @@ func preflightMigrationRollbackMoves(moves []migrationStateEntry) ([]string, err
 		}
 	}
 	return uniqueNonEmptyStrings(ids), nil
+}
+
+func validateMigrationPlanPath(ws *Workspace, candidate string) error {
+	if ws == nil {
+		return fmt.Errorf("workspace is required: %w", blerrors.ErrValidation)
+	}
+	if candidate == "" || !filepath.IsAbs(candidate) {
+		return fmt.Errorf("migration path %q must be absolute: %w", candidate, blerrors.ErrValidation)
+	}
+	if filepath.Clean(candidate) != candidate {
+		return fmt.Errorf("migration path %q is not clean: %w", candidate, blerrors.ErrValidation)
+	}
+	storageRoot, err := filepath.Abs(workspaceStorageRoot(ws))
+	if err != nil {
+		return fmt.Errorf("resolve workspace storage: %w", err)
+	}
+	storageRoot = filepath.Clean(storageRoot)
+	absolute, err := filepath.Abs(candidate)
+	if err != nil {
+		return fmt.Errorf("resolve migration path: %w", err)
+	}
+	absolute = filepath.Clean(absolute)
+	relative, err := filepath.Rel(storageRoot, absolute)
+	if err != nil {
+		return fmt.Errorf("relativize migration path: %w", err)
+	}
+	if relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) ||
+		filepath.IsAbs(relative) {
+		return fmt.Errorf("migration path %q is outside workspace storage: %w",
+			candidate, blerrors.ErrValidation)
+	}
+
+	realStorageRoot, err := filepath.EvalSymlinks(storageRoot)
+	if err != nil {
+		return fmt.Errorf("resolve workspace storage symlinks: %w", err)
+	}
+	realStorageRoot = filepath.Clean(realStorageRoot)
+	rootInfo, err := os.Lstat(storageRoot)
+	if err != nil {
+		return fmt.Errorf("inspect workspace storage: %w", err)
+	}
+	if rootInfo.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("workspace storage root is redirected: %w", blerrors.ErrValidation)
+	}
+
+	current := storageRoot
+	resolvedAncestor := realStorageRoot
+	parts := strings.Split(relative, string(filepath.Separator))
+	for index, part := range parts {
+		current = filepath.Join(current, part)
+		info, statErr := os.Lstat(current)
+		if os.IsNotExist(statErr) {
+			break
+		}
+		if statErr != nil {
+			return fmt.Errorf("inspect migration path %q: %w", candidate, statErr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("migration path %q follows a redirected component: %w",
+				candidate, blerrors.ErrValidation)
+		}
+		if index < len(parts)-1 && !info.IsDir() {
+			return fmt.Errorf("migration path %q has a non-directory ancestor: %w",
+				candidate, blerrors.ErrValidation)
+		}
+		resolvedAncestor, err = filepath.EvalSymlinks(current)
+		if err != nil {
+			return fmt.Errorf("resolve migration path %q: %w", candidate, err)
+		}
+	}
+	if !pathContained(realStorageRoot, resolvedAncestor) {
+		return fmt.Errorf("migration path %q resolves outside workspace storage: %w",
+			candidate, blerrors.ErrValidation)
+	}
+	return nil
 }

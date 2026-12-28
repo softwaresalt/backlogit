@@ -971,7 +971,7 @@ func (s *Server) handleCreateItem(ctx context.Context, request mcplib.CallToolRe
 	// Write section content when sections are provided; independent of template service.
 	if sections != nil {
 		if writeErr := writeSectionsToFile(ctx, s.Workspace, artifact, sections); writeErr != nil {
-			return InternalError(fmt.Sprintf("write sections: %v", writeErr)), nil
+			return domainError("write sections", writeErr), nil
 		}
 	}
 
