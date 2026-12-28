@@ -47,17 +47,27 @@ func TestLockItemLogsSorted_FailsClosedWhenBHeldAndCNotContextHeld(t *testing.T)
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, releaseB()) })
 
-		_, archiveErr := ArchiveItem(bCtx, ws.DB, ws, item.ID)
+		var lifecyclePhases atomic.Int32
+		archiveCtx := context.WithValue(bCtx, shipmentLifecycleGlobalLockHookContextKey{}, func(string) {
+			lifecyclePhases.Add(1)
+		})
+
+		_, archiveErr := ArchiveItem(archiveCtx, ws.DB, ws, item.ID)
 		require.ErrorIs(t, archiveErr, errItemLogLockUnderArtifactLocks)
 		require.ErrorIs(t, archiveErr, errArchiveScopeChanged)
 		require.ErrorContains(t, archiveErr, "archive item-log lock set incomplete")
+		require.Zero(t, lifecyclePhases.Load(), "refusal must precede lifecycle-global acquisition and recovery")
 		require.Zero(t, cAcquisitions.Load(), "C must not be acquired while B is held")
 		require.NotEqual(t, models.StatusArchived, readArtifactForTest(t, ctx, ws, item.ID).Status,
 			"a refused archive must leave the item untouched")
 	})
 
 	t.Run("context_held_c_is_reused_under_b", func(t *testing.T) {
-		cCtx, releaseC, err := lockItemLogsSorted(ctx, ws, []string{item.ID})
+		globalCtx, releaseGlobal, err := lockShipmentLifecycleGlobal(ctx, ws)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, releaseGlobal()) })
+
+		cCtx, releaseC, err := lockItemLogsSorted(globalCtx, ws, []string{item.ID})
 		require.NoError(t, err)
 		t.Cleanup(releaseC)
 		cAcquisitions.Store(0)
@@ -70,5 +80,8 @@ func TestLockItemLogsSorted_FailsClosedWhenBHeldAndCNotContextHeld(t *testing.T)
 		require.NoError(t, err)
 		reuseRelease()
 		require.Zero(t, cAcquisitions.Load(), "a context-held C is reused, never re-acquired")
+
+		_, err = ArchiveItem(bCtx, ws.DB, ws, item.ID)
+		require.NoError(t, err)
 	})
 }

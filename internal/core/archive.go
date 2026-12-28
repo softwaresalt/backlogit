@@ -433,6 +433,10 @@ func lockArchiveGovernance(
 	itemID string,
 	cascade bool,
 ) (context.Context, func() error, error) {
+	if err := requireItemLogLockOrder(ctx, ws, itemID); errors.Is(err, errItemLogLockUnderArtifactLocks) {
+		return ctx, nil, fmt.Errorf("lock item logs for archive %s: %w: %w", itemID, errArchiveScopeChanged, err)
+	}
+
 	// Archive owns the pending-recovery placement: acquire the raw global lock
 	// without the wrapper's automatic recovery barrier, validate the archive
 	// scope, then run recovery explicitly. The schema check is repeated below
