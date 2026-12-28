@@ -2238,6 +2238,50 @@ func lockItemLogsSorted(ctx context.Context, ws *Workspace, itemIDs []string) (c
 	return lockedCtx, func() { once.Do(release) }, nil
 }
 
+// lockTypedWriterItemLog acquires the single item-log lock (C) for a typed
+// fail-fast writer. Unlike generic lifecycle lock acquisition, it probes the
+// same-process C mutex with TryLock first: a live in-process owner therefore
+// preserves ErrTaskBusy without blocking on the events mutex. The subsequent
+// cross-process sidecar acquisition retains the existing bounded,
+// cancellation-aware wait.
+func lockTypedWriterItemLog(ctx context.Context, ws *Workspace, itemID string) (context.Context, func(), error) {
+	if err := requireItemLogLockOrder(ctx, ws, itemID); err != nil {
+		return ctx, nil, err
+	}
+	logsDir := WorkspaceLogsRoot(ws.RootPath)
+	processCtx, processUnlock, acquired := events.TryLockItemLogProcess(ctx, logsDir, itemID)
+	if !acquired {
+		return ctx, nil, ErrTaskBusy
+	}
+	if !events.ItemLogCrossProcessLockHeld(ctx, logsDir, itemID) {
+		if err := ctx.Err(); err != nil {
+			processUnlock()
+			return ctx, nil, fmt.Errorf("lock item log %s: %w", itemID, err)
+		}
+	}
+
+	lockedCtx, fileUnlock, err := events.LockItemLogCrossProcess(
+		processCtx,
+		WorkspaceLocksRoot(ws.RootPath),
+		logsDir,
+		itemID,
+	)
+	if err != nil {
+		processUnlock()
+		if errors.Is(err, events.ErrItemLogBusy) {
+			return ctx, nil, ErrTaskBusy
+		}
+		return ctx, nil, fmt.Errorf("lock item log %s: %w", itemID, err)
+	}
+	var once sync.Once
+	return lockedCtx, func() {
+		once.Do(func() {
+			fileUnlock()
+			processUnlock()
+		})
+	}, nil
+}
+
 // requireItemLogLockOrder fails closed when a caller would acquire the
 // item-log lock (C) for itemID while holding artifact-mutation locks (B) without
 // already holding that C. A C the context holds is a reuse and always passes.

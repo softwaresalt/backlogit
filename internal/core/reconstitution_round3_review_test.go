@@ -549,7 +549,7 @@ func TestReconstitutionRecoveryRejectsDifferentDestinationOwner(t *testing.T) {
 	require.Equal(t, other, got)
 }
 
-func TestReconstitutionDoesNotWaitForArtifactWhileHoldingMemberLog(t *testing.T) {
+func TestReconstitutionSerializesBehindSizingWriterMemberLog(t *testing.T) {
 	fx := newReconstituteFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -568,13 +568,10 @@ func TestReconstitutionDoesNotWaitForArtifactWhileHoldingMemberLog(t *testing.T)
 		}
 	}
 	t.Cleanup(func() { artifactMutationLockBarrierHook = nil })
+	var logAcquisitions atomic.Int32
 	restore := events.SetItemLogLockBarrierHookForTest(func(lockedID string) {
-		if lockedID == id {
-			select {
-			case <-logLocked:
-			default:
-				close(logLocked)
-			}
+		if lockedID == id && logAcquisitions.Add(1) > 1 {
+			close(logLocked)
 		}
 	})
 	t.Cleanup(restore)
@@ -592,22 +589,69 @@ func TestReconstitutionDoesNotWaitForArtifactWhileHoldingMemberLog(t *testing.T)
 	}()
 	select {
 	case <-logLocked:
-	case <-ctx.Done():
 		close(releaseWriter)
-		t.Fatal("reconstitution did not acquire member log")
+		t.Fatal("reconstitution acquired C while the sizing writer held C")
+	case <-time.After(100 * time.Millisecond):
 	}
 	close(releaseWriter)
 	select {
 	case err := <-reconstituteDone:
-		require.Error(t, err, "contended artifact must fail fast")
-	case <-time.After(time.Second):
-		t.Error("reconstitution waited for B while holding C")
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Error("reconstitution remained blocked after the sizing writer released C and B")
 	}
 	select {
 	case err := <-writerDone:
 		require.NoError(t, err)
 	case <-ctx.Done():
 		t.Fatal("size writer did not complete")
+	}
+}
+
+func TestReconstitutionDoesNotWaitForArtifactWhileHoldingMemberLog(t *testing.T) {
+	fx := newReconstituteFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	id := fx.tasks[0].ID
+	writerLocked := make(chan struct{})
+	logLocked := make(chan struct{})
+	artifactMutationLockBarrierHook = func(lockedID string) {
+		if lockedID == id {
+			select {
+			case <-writerLocked:
+			default:
+				close(writerLocked)
+			}
+		}
+	}
+	t.Cleanup(func() { artifactMutationLockBarrierHook = nil })
+	restore := events.SetItemLogLockBarrierHookForTest(func(lockedID string) {
+		if lockedID == id {
+			close(logLocked)
+		}
+	})
+	t.Cleanup(restore)
+	unlock, err := lockArtifactMutation(ctx, fx.ws, id)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, unlock())
+	})
+	<-writerLocked
+	reconstituteDone := make(chan error, 1)
+	go func() {
+		_, err := ReconstituteShipments(ctx, fx.ws, ReconstituteOptions{PlanYAML: fx.splitPlanYAML()})
+		reconstituteDone <- err
+	}()
+	select {
+	case <-logLocked:
+	case <-ctx.Done():
+		t.Fatal("reconstitution did not acquire member log")
+	}
+	select {
+	case err := <-reconstituteDone:
+		require.Error(t, err, "contended artifact must fail fast")
+	case <-time.After(time.Second):
+		t.Error("reconstitution waited for B while holding C")
 	}
 }
 

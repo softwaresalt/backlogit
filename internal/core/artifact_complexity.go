@@ -45,7 +45,13 @@ func SetArtifactComplexity(ctx context.Context, ws *Workspace, id, complexity st
 // estimate_history (dimension: complexity) audit event before the durable
 // body-preserving frontmatter write, and keeps the SQLite index in sync.
 func SetArtifactComplexityWithProvenance(ctx context.Context, ws *Workspace, id string, m ComplexityMutation) (artifact *models.Artifact, retErr error) {
-	unlock, err := lockArtifactMutation(ctx, ws, id)
+	lockedCtx, itemLogUnlock, err := lockTypedWriterItemLog(ctx, ws, id)
+	if err != nil {
+		return nil, fmt.Errorf("lock task %s item log: %w", id, err)
+	}
+	defer itemLogUnlock()
+
+	unlock, err := lockArtifactMutation(lockedCtx, ws, id)
 	if err != nil {
 		if errors.Is(err, ErrTaskBusy) {
 			return nil, err
@@ -57,6 +63,7 @@ func SetArtifactComplexityWithProvenance(ctx context.Context, ws *Workspace, id 
 			retErr = fmt.Errorf("unlock task %s: %w", id, err)
 		}
 	}()
+	ctx = lockedCtx
 
 	path, err := FindArtifactPath(ctx, ws, id)
 	if err != nil {
