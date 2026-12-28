@@ -3,6 +3,7 @@ title: "Shipment 224-S pre-merge operational closure"
 description: "Pre-merge closure evidence for artifact schema stamping, rewrite refusal, and workspace schema admission"
 closure_status: READY
 compaction_status: pending
+chunk_strategy: h1-h2-h3
 doc_type: closure
 docline:
   date: 2026-12-28T02:25:00Z

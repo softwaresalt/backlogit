@@ -2,7 +2,11 @@
 title: "Shipment 224-S runtime verification"
 description: "CLI and MCP runtime verification for artifact schema admission and rewrite refusal"
 verdict: PASS_WITH_FOLLOW_UP
+chunk_strategy: h1-h2-h3
+doc_type: closure
+schema_version: "1.0"
 shipment_id: 224-S
+source: docs/closure/2026-12-27-224-S-runtime-verification.md
 branch: feat/artifact-schema-stamp-rewrite-refusal-and-worksp
 verified_head: f040227953d69e893857f24c59e418c94415d8d7
 verified_at: 2026-12-28T02:23:00Z
