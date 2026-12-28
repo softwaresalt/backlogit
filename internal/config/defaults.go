@@ -753,6 +753,9 @@ func cleanupExclusiveCreate(path string, file *os.File, createdInfo os.FileInfo,
 		*closed = true
 		if err := file.Close(); err != nil {
 			closeErr = fmt.Errorf("close incomplete exclusive create: %w", err)
+			if errors.Is(err, os.ErrClosed) {
+				return errors.Join(identityErr, closeErr)
+			}
 		}
 	}
 	if identityErr != nil {

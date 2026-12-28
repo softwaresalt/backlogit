@@ -428,6 +428,9 @@ func cleanupBootstrapExclusiveCreate(
 		*closed = true
 		if err := file.Close(); err != nil {
 			closeErr = fmt.Errorf("close incomplete target: %w", err)
+			if errors.Is(err, os.ErrClosed) {
+				return errors.Join(identityErr, closeErr)
+			}
 		}
 	}
 	if identityErr != nil {
