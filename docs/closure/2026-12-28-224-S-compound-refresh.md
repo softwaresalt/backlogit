@@ -4,6 +4,7 @@ description: "Proposed compound classifications for schema stamping, rewrite ref
 doc_type: closure
 source: docs/closure/2026-12-28-224-S-compound-refresh.md
 schema_version: "1.0"
+chunk_strategy: h1-h2-h3
 docline:
   date: 2026-12-28T21:32:05Z
   shipment_id: 224-S

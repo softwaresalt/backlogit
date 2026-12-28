@@ -40,7 +40,10 @@ The governed close path is `backlogit shipment ship`. Safe-close returned
 closed. Shipment `224-S` has `archived_status: shipped`; feature `223-F` and
 all 28 task members have `archived_status: done` and the merge SHA. There are
 no returned IDs, no non-member queue or archive changes, and no tracked archive
-deletions.
+deletions. The pinned close binary omitted the newly introduced stamp, so all
+30 explicit archives were rewritten through the merged-source binary and now
+carry `artifact_schema: 1`. The shipment lock was released successfully after
+post-close verification.
 
 | Reconciliation report | Result |
 | --- | --- |
