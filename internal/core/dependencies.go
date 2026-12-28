@@ -26,6 +26,13 @@ func AddDependency(ctx context.Context, ws *Workspace, itemID, dependsOn, depTyp
 	if !blerrors.ValidDependencyType(depType) {
 		return fmt.Errorf("add dependency %s->%s: %w: %q", itemID, dependsOn, blerrors.ErrInvalidDependencyType, depType)
 	}
+	lockedCtx, globalUnlock, err := LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return fmt.Errorf("lock lifecycle for dependency %s->%s: %w", itemID, dependsOn, err)
+	}
+	defer func() { _ = globalUnlock() }()
+	ctx = lockedCtx
+
 	preLockArtifact, err := findArtifact(ctx, ws, itemID)
 	if err != nil {
 		return fmt.Errorf("load source artifact %s: %w", itemID, err)
@@ -146,6 +153,13 @@ func addDependencyWithEnvelope(
 // Both rollback branches, including the ErrWriteIndeterminate special case,
 // keep their current structure.
 func RemoveDependency(ctx context.Context, ws *Workspace, itemID, dependsOn string) error {
+	lockedCtx, globalUnlock, err := LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return fmt.Errorf("lock lifecycle for dependency removal %s->%s: %w", itemID, dependsOn, err)
+	}
+	defer func() { _ = globalUnlock() }()
+	ctx = lockedCtx
+
 	preLockArtifact, err := findArtifact(ctx, ws, itemID)
 	if err != nil {
 		return fmt.Errorf("load source artifact %s: %w", itemID, err)

@@ -45,12 +45,16 @@ func (v ShipmentView) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal shipment artifact: %w", err)
 	}
-	var payload map[string]any
+	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return nil, fmt.Errorf("unmarshal shipment projection: %w", err)
 	}
 	if v.CoveringFeature != nil {
-		payload["covering_feature"] = v.CoveringFeature
+		covering, err := json.Marshal(v.CoveringFeature)
+		if err != nil {
+			return nil, fmt.Errorf("marshal covering feature: %w", err)
+		}
+		payload["covering_feature"] = covering
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {

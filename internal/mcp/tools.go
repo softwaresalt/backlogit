@@ -1112,7 +1112,7 @@ func (s *Server) handleUpdateItem(ctx context.Context, request mcplib.CallToolRe
 	if sections != nil {
 		updated, writeErr := core.WriteArtifactSections(ctx, s.Workspace, id, sections)
 		if writeErr != nil {
-			return InternalError(fmt.Sprintf("write sections: %v", writeErr)), nil
+			return domainError("write sections", writeErr), nil
 		}
 		artifact = updated
 	}

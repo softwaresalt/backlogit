@@ -261,6 +261,12 @@ func domainError(op string, err error) *mcplib.CallToolResult {
 		return mutationPartialError(op, partialErr)
 	}
 	switch {
+	case errors.Is(err, corerrors.ErrArtifactSchemaUnsupported):
+		return makeErrorResult("artifact_schema_unsupported", fmt.Sprintf("%s: %v", op, err))
+	case errors.Is(err, corerrors.ErrArtifactSchemaInvalid):
+		return makeErrorResult("artifact_schema_invalid", fmt.Sprintf("%s: %v", op, err))
+	case errors.Is(err, corerrors.ErrArtifactSchemaLowering):
+		return makeErrorResult("artifact_schema_lowering", fmt.Sprintf("%s: %v", op, err))
 	case errors.Is(err, corerrors.ErrWriteIndeterminate):
 		// A durable write's outcome is uncertain (e.g. a parent-directory
 		// fsync failure after the rename already committed). Distinct from

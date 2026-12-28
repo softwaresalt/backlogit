@@ -556,7 +556,28 @@ func lockArchiveGovernance(
 }
 
 func validateArchiveArtifactSchemaScope(ctx context.Context, ws *Workspace, scopeIDs []string) error {
-	return preflightArtifactSchemaScope(ctx, ws, scopeIDs)
+	if err := preflightArtifactSchemaScope(ctx, ws, scopeIDs); err != nil {
+		return err
+	}
+	archiveDir := filepath.Join(workspaceStorageRoot(ws), "archive")
+	for _, itemID := range uniqueNonEmptyStrings(scopeIDs) {
+		sourcePath, err := FindArtifactPath(ctx, ws, itemID)
+		if err != nil {
+			return fmt.Errorf("resolve archive schema destination for %s: %w", itemID, err)
+		}
+		destination := filepath.Join(archiveDir, filepath.Base(sourcePath))
+		if filepath.Clean(destination) == filepath.Clean(sourcePath) {
+			continue
+		}
+		if _, err := os.Stat(destination); err == nil {
+			if err := preflightArtifactSchemaPath(destination); err != nil {
+				return fmt.Errorf("preflight archive destination for %s: %w", itemID, err)
+			}
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("inspect archive destination for %s: %w", itemID, err)
+		}
+	}
+	return nil
 }
 
 func validateArtifactSchemaStamp(frontmatter map[string]any) error {

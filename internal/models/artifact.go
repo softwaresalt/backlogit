@@ -132,7 +132,7 @@ func (a Artifact) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("marshal artifact: %w", err)
 	}
 
-	var payload map[string]any
+	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return nil, fmt.Errorf("unmarshal artifact projection: %w", err)
 	}
@@ -140,7 +140,11 @@ func (a Artifact) MarshalJSON() ([]byte, error) {
 	delete(payload, "artifact_schema_error")
 	delete(payload, "artifact_schema_unsupported")
 	for key, value := range a.ArtifactSchemaJSON() {
-		payload[key] = value
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, fmt.Errorf("marshal artifact schema projection field %s: %w", key, err)
+		}
+		payload[key] = encoded
 	}
 
 	data, err := json.Marshal(payload)

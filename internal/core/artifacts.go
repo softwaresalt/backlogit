@@ -134,6 +134,7 @@ func requireHeaderDef(ws *Workspace) error {
 
 // CreateArtifact creates a new artifact with atomic file write.
 func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactType string, opts ...Option) (created *models.Artifact, retErr error) {
+	callerCtx := ctx
 	if ws == nil || ws.Config == nil {
 		return nil, fmt.Errorf("workspace config is required")
 	}
@@ -619,7 +620,7 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 			Workspace: ws.RootPath,
 			TopLevel:  true,
 		}
-		ws.HookRunner.FirePost(ctx, hooks.HookCreateArtifact, hookCtx)
+		ws.HookRunner.FirePost(callerCtx, hooks.HookCreateArtifact, hookCtx)
 	}
 
 	return artifact, nil

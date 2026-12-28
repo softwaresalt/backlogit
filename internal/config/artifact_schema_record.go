@@ -120,8 +120,18 @@ func readEncodedArtifactSchema(workspacePath string) (int, error) {
 			continue
 		}
 		value := mapping.Content[i+1]
-		if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
+		if value.Kind != yaml.ScalarNode {
+			return 0, fmt.Errorf("bug_level must be an integer or N-schemaM: %w", blerrors.ErrValidation)
+		}
+		if value.Tag == "!!int" {
+			level := 0
+			if err := value.Decode(&level); err != nil || level <= 0 || (level != 2 && level != 3) {
+				return 0, fmt.Errorf("parse workspace bug_level %q: %w", value.Value, blerrors.ErrValidation)
+			}
 			return 1, nil
+		}
+		if value.Tag != "!!str" {
+			return 0, fmt.Errorf("bug_level must be an integer or N-schemaM: %w", blerrors.ErrValidation)
 		}
 		_, schema, err := parseBugLevelSchemaEncoding(value.Value)
 		if err != nil {

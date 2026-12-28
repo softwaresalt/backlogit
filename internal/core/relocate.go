@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 
 	"github.com/softwaresalt/backlogit/internal/config"
+	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 )
 
 // RelocateArtifactFile moves an artifact's Markdown file from its current location
@@ -62,7 +64,17 @@ func RelocateArtifactFile(ctx context.Context, ws *Workspace, artifactType, arti
 		return currentPath, nil
 	}
 
-	newPath, err := MoveArtifactFile(ctx, backlogitDir, currentPath, targetDir)
+	newPath := filepath.Join(backlogitDir, targetDir, filepath.Base(currentPath))
+	if _, statErr := os.Stat(newPath); statErr == nil {
+		if err := preflightArtifactSchemaPath(newPath); err != nil {
+			return "", fmt.Errorf("preflight artifact relocation destination %s: %w", artifactID, err)
+		}
+		return "", fmt.Errorf("artifact relocation destination %q is occupied: %w", newPath, blerrors.ErrValidation)
+	} else if !os.IsNotExist(statErr) {
+		return "", fmt.Errorf("inspect artifact relocation destination %s: %w", artifactID, statErr)
+	}
+
+	newPath, err = MoveArtifactFile(ctx, backlogitDir, currentPath, targetDir)
 	if err != nil {
 		return "", fmt.Errorf("move artifact file: %w", err)
 	}

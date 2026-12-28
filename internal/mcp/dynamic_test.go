@@ -203,3 +203,12 @@ func TestParseSectionsParam_InvalidType(t *testing.T) {
 	// Assert
 	require.Error(t, err)
 }
+
+func TestParseSectionsParam_RejectsReservedNameBeforeMutation(t *testing.T) {
+	_, err := mcpinternal.ParseSectionsParam(map[string]any{
+		"sections": `{"artifact_schema":"2"}`,
+	})
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "reserved")
+}

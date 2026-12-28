@@ -359,7 +359,7 @@ func ReorderShipment(
 		}
 	}()
 
-	preLockShipment, err := GetShipment(ctx, ws, shipmentID)
+	preLockShipment, err := readShipmentFromDiskReadOnly(ws, shipmentID)
 	if err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/softwaresalt/backlogit/internal/core"
 	"github.com/softwaresalt/backlogit/internal/core/templates"
+	"github.com/softwaresalt/backlogit/internal/parser"
 )
 
 // RegisterSectionAwareTools registers the fixed MCP tools that support section-aware
@@ -82,10 +83,18 @@ func ParseSectionsParam(args map[string]any) (map[string]string, error) {
 		if err := json.Unmarshal([]byte(v), &sections); err != nil {
 			return nil, fmt.Errorf("parse sections JSON: %w", err)
 		}
+		for name := range sections {
+			if err := parser.ValidateSectionName(name); err != nil {
+				return nil, err
+			}
+		}
 		return sections, nil
 	case map[string]any:
 		sections := make(map[string]string, len(v))
 		for k, val := range v {
+			if err := parser.ValidateSectionName(k); err != nil {
+				return nil, err
+			}
 			sections[k] = fmt.Sprintf("%v", val)
 		}
 		return sections, nil

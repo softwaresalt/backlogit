@@ -493,13 +493,16 @@ func newCheckpointCleanupCmd(cwd *string) *cobra.Command {
 			}
 
 			wsPath := filepath.Dir(dir)
-			cfg, err := config.Load(ctx, wsPath)
-			if err != nil {
-				return fmt.Errorf("load checkpoint cleanup config: %w", err)
+			if _, err := config.ReadArtifactSchemaRecord(wsPath); err != nil {
+				return fmt.Errorf("validate checkpoint cleanup workspace schema: %w", err)
 			}
 
 			// Load retention from config if not overridden.
 			if retentionDays == 0 {
+				cfg, err := config.Load(ctx, wsPath)
+				if err != nil {
+					return fmt.Errorf("load checkpoint cleanup config: %w", err)
+				}
 				if cfg.CheckpointRetention.RetentionDays > 0 {
 					retentionDays = cfg.CheckpointRetention.RetentionDays
 				}

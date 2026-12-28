@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +12,23 @@ import (
 	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/models"
 )
+
+func TestShipmentViewMarshalJSONPreservesLargeIntegerCustomFields(t *testing.T) {
+	view := ShipmentView{
+		Artifact: &models.Artifact{
+			ID:           "224-S",
+			Title:        "precision",
+			Status:       models.StatusQueued,
+			ArtifactType: "shipment",
+			CustomFields: map[string]any{"large": int64(9007199254740993)},
+		},
+		CoveringFeature: &CoveringFeature{ID: "223-F", Title: "feature"},
+	}
+
+	data, err := json.Marshal(view)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"large":9007199254740993`)
+}
 
 // seedCoveringArtifact upserts a minimal valid artifact into the workspace
 // index so covering-feature derivation can resolve it via bldb.GetItem.

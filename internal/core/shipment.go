@@ -1765,7 +1765,12 @@ func AddItemToShipment(ctx context.Context, ws *Workspace, shipmentID, itemID st
 	}
 	defer func() { _ = unlock() }()
 
-	lockIDs := []string{shipmentID, itemID}
+	preLockShipment, err := readShipmentFromDiskReadOnly(ws, shipmentID)
+	if err != nil {
+		return fmt.Errorf("read shipment %s before aggregate locks: %w", shipmentID, err)
+	}
+	preLockMembers := NormalizeShipmentItems(preLockShipment)
+	lockIDs := uniqueNonEmptyStrings(append([]string{shipmentID, itemID}, preLockMembers...))
 	lockedCtx, artifactUnlock, lockErr := lockArtifactMutations(ctx, ws, lockIDs)
 	if lockErr != nil {
 		return fmt.Errorf("add item %s to shipment %s: lock aggregate: %w", itemID, shipmentID, lockErr)
@@ -1773,7 +1778,7 @@ func AddItemToShipment(ctx context.Context, ws *Workspace, shipmentID, itemID st
 	defer func() { _ = artifactUnlock() }()
 	ctx = lockedCtx
 
-	shipment, err := GetShipment(ctx, ws, shipmentID)
+	shipment, err := readShipmentFromDiskReadOnly(ws, shipmentID)
 	if err != nil {
 		return err
 	}
@@ -1785,6 +1790,10 @@ func AddItemToShipment(ctx context.Context, ws *Workspace, shipmentID, itemID st
 	}
 
 	items := NormalizeShipmentItems(shipment)
+	if !slices.Equal(preLockMembers, items) {
+		return fmt.Errorf("shipment %s membership changed while acquiring add locks: %w",
+			shipmentID, blerrors.ErrShipmentConflict)
+	}
 	if containsString(items, itemID) {
 		return nil
 	}
@@ -1879,7 +1888,12 @@ func ReturnBlockedItem(ctx context.Context, ws *Workspace, shipmentID, itemID, r
 	}
 	defer func() { _ = unlock() }()
 
-	lockIDs := []string{shipmentID, itemID}
+	preLockShipment, err := readShipmentFromDiskReadOnly(ws, shipmentID)
+	if err != nil {
+		return fmt.Errorf("read shipment %s before return aggregate locks: %w", shipmentID, err)
+	}
+	preLockMembers := NormalizeShipmentItems(preLockShipment)
+	lockIDs := uniqueNonEmptyStrings(append([]string{shipmentID, itemID}, preLockMembers...))
 	lockedCtx, artifactUnlock, lockErr := lockArtifactMutations(ctx, ws, lockIDs)
 	if lockErr != nil {
 		return fmt.Errorf("return item %s from shipment %s: lock aggregate: %w", itemID, shipmentID, lockErr)
@@ -1887,7 +1901,7 @@ func ReturnBlockedItem(ctx context.Context, ws *Workspace, shipmentID, itemID, r
 	defer func() { _ = artifactUnlock() }()
 	ctx = lockedCtx
 
-	shipment, err := findArtifact(ctx, ws, shipmentID)
+	shipment, err := readShipmentFromDiskReadOnly(ws, shipmentID)
 	if err != nil {
 		return fmt.Errorf("reload shipment %s under aggregate locks: %w", shipmentID, err)
 	}
@@ -1903,6 +1917,10 @@ func ReturnBlockedItem(ctx context.Context, ws *Workspace, shipmentID, itemID, r
 	}
 
 	items := NormalizeShipmentItems(shipment)
+	if !slices.Equal(preLockMembers, items) {
+		return fmt.Errorf("shipment %s membership changed while acquiring return locks: %w",
+			shipmentID, blerrors.ErrShipmentConflict)
+	}
 	if !containsString(items, itemID) {
 		return fmt.Errorf("return item %s from shipment %s: %w", itemID, shipmentID, blerrors.ErrCannotReturnItem)
 	}
@@ -2648,8 +2666,12 @@ func restoreArtifactPreimageFile(
 	if err := probeRawArtifactPreimageWrite(ws, artifact, targetPath); err != nil {
 		return fmt.Errorf("write raw preimage compensation probe: %w", err)
 	}
-	if err := restoreSnapshot(fileSnapshot{Path: targetPath, Exists: true, Content: image.Content}); err != nil {
-		return err
+	if err := atomicfile.WriteFileAtomicWithOptions(
+		targetPath,
+		image.Content,
+		atomicfile.Options{DurableWrites: WorkspaceDurableWrites(ws)},
+	); err != nil {
+		return fmt.Errorf("restore raw artifact preimage %s: %w", targetPath, err)
 	}
 	if existingPath != "" && filepath.Clean(existingPath) != filepath.Clean(targetPath) {
 		if err := os.Remove(existingPath); err != nil && !os.IsNotExist(err) {
@@ -2733,17 +2755,48 @@ func resolveArtifactPreimagePath(ws *Workspace, relative string) (string, error)
 		return "", fmt.Errorf("artifact preimage path %q escapes workspace storage: %w",
 			relative, blerrors.ErrValidation)
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(target))
-	if err != nil && !os.IsNotExist(err) {
-		return "", fmt.Errorf("resolve artifact preimage parent: %w", err)
-	}
 	realRoot, err := filepath.EvalSymlinks(storageAbs)
 	if err != nil {
 		return "", fmt.Errorf("resolve workspace storage symlinks: %w", err)
 	}
-	if parent != "" && !pathContained(realRoot, parent) {
+	relativeToStorage, err := filepath.Rel(storageAbs, target)
+	if err != nil || relativeToStorage == ".." || strings.HasPrefix(relativeToStorage, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("artifact preimage path %q escapes workspace storage: %w",
+			relative, blerrors.ErrValidation)
+	}
+	current := storageAbs
+	parts := strings.Split(relativeToStorage, string(filepath.Separator))
+	for index, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", fmt.Errorf("inspect artifact preimage path %q: %w", relative, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("artifact preimage path %q follows a redirected component: %w",
+				relative, blerrors.ErrValidation)
+		}
+		if index < len(parts)-1 && !info.IsDir() {
+			return "", fmt.Errorf("artifact preimage path %q has a non-directory ancestor: %w",
+				relative, blerrors.ErrValidation)
+		}
+		if index == len(parts)-1 && info.IsDir() {
+			return "", fmt.Errorf("artifact preimage path %q names a directory: %w",
+				relative, blerrors.ErrValidation)
+		}
+	}
+	realTarget, err := filepath.EvalSymlinks(target)
+	if err == nil && !pathContained(realRoot, realTarget) {
 		return "", fmt.Errorf("artifact preimage path %q resolves outside workspace storage: %w",
 			relative, blerrors.ErrValidation)
+	} else if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("resolve artifact preimage target %q: %w", relative, err)
 	}
 	return target, nil
 }

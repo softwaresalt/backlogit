@@ -23,6 +23,7 @@ func preflightArtifactSchemaScope(ctx context.Context, ws *Workspace, itemIDs []
 		if err != nil {
 			return fmt.Errorf("find artifact schema preflight target %s: %w", itemID, err)
 		}
+
 		raw, err := os.ReadFile(artifactPath)
 		if err != nil {
 			return fmt.Errorf("read artifact schema preflight target %s: %w", itemID, err)
@@ -37,6 +38,21 @@ func preflightArtifactSchemaScope(ctx context.Context, ws *Workspace, itemIDs []
 	}
 	if artifactSchemaPreflightBarrierHook != nil {
 		artifactSchemaPreflightBarrierHook()
+	}
+	return nil
+}
+
+func preflightArtifactSchemaPath(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read artifact schema preflight path %s: %w", path, err)
+	}
+	frontmatter, _, err := models.ParseFrontmatter(string(raw))
+	if err != nil {
+		return fmt.Errorf("parse artifact schema preflight path %s: %w", path, err)
+	}
+	if err := validateArtifactSchemaStamp(frontmatter); err != nil {
+		return fmt.Errorf("validate artifact schema path %s: %w", path, err)
 	}
 	return nil
 }

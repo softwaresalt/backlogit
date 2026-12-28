@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"github.com/softwaresalt/backlogit/internal/models"
 )
 
 // MigrationReport summarizes the results of a flat-to-hierarchical migration.
@@ -67,20 +69,36 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 			from := filepath.Join(srcDir, f.Name())
 			to := filepath.Join(queueDir, f.Name())
 			moves = append(moves, migrationStateEntry{From: from, To: to})
-			if !dryRun {
-				if err := os.MkdirAll(queueDir, 0o755); err != nil {
-					return nil, fmt.Errorf("mkdir %s: %w", queueDir, err)
-				}
-				if err := os.Rename(from, to); err != nil {
-					report.Errors = append(report.Errors, fmt.Sprintf("move %s: %v", f.Name(), err))
-					continue
-				}
-			}
-			report.FilesMoved++
 		}
 	}
 
+	artifactIDs, err := preflightMigrationMoves(moves)
+	if err != nil {
+		return nil, err
+	}
+	artifactCtx, artifactUnlock, err := lockArtifactMutations(lockedCtx, ws, artifactIDs)
+	if err != nil {
+		return nil, fmt.Errorf("lock queue layout migration artifacts: %w", err)
+	}
+	defer func() { _ = artifactUnlock() }()
+	lockedCtx = artifactCtx
+	// Re-run schema preflight after B is held so standalone section and size
+	// writers cannot replace a checked source before the rename.
+	if _, err := preflightMigrationMoves(moves); err != nil {
+		return nil, err
+	}
+
 	if !dryRun {
+		queueDir := filepath.Join(backlogDir, "queue")
+		for _, move := range moves {
+			if err := os.MkdirAll(queueDir, 0o755); err != nil {
+				return nil, fmt.Errorf("mkdir %s: %w", queueDir, err)
+			}
+			if err := os.Rename(move.From, move.To); err != nil {
+				return nil, fmt.Errorf("move %s: %w", filepath.Base(move.From), err)
+			}
+			report.FilesMoved++
+		}
 		statePath := filepath.Join(backlogDir, ".migration-state")
 		data, err := json.Marshal(moves)
 		if err != nil {
@@ -94,6 +112,8 @@ func MigrateFlatToHierarchical(ws *Workspace, dryRun bool) (*MigrationReport, er
 			os.Remove(tmpPath) //nolint:errcheck
 			return nil, fmt.Errorf("commit migration state: %w", err)
 		}
+	} else {
+		report.FilesMoved = len(moves)
 	}
 
 	return report, nil
@@ -152,6 +172,20 @@ func RollbackMigration(ws *Workspace) error {
 		return fmt.Errorf("parse migration state: %w", err)
 	}
 
+	artifactIDs, err := preflightMigrationRollbackMoves(moves)
+	if err != nil {
+		return err
+	}
+	artifactCtx, artifactUnlock, err := lockArtifactMutations(lockedCtx, ws, artifactIDs)
+	if err != nil {
+		return fmt.Errorf("lock queue layout rollback artifacts: %w", err)
+	}
+	defer func() { _ = artifactUnlock() }()
+	lockedCtx = artifactCtx
+	if _, err := preflightMigrationRollbackMoves(moves); err != nil {
+		return err
+	}
+
 	for i := len(moves) - 1; i >= 0; i-- {
 		m := moves[i]
 		if err := os.MkdirAll(filepath.Dir(m.From), 0o755); err != nil {
@@ -163,4 +197,64 @@ func RollbackMigration(ws *Workspace) error {
 	}
 
 	return os.Remove(statePath)
+}
+
+func preflightMigrationMoves(moves []migrationStateEntry) ([]string, error) {
+	ids := make([]string, 0, len(moves))
+	for _, move := range moves {
+		raw, err := os.ReadFile(move.From)
+		if err != nil {
+			return nil, fmt.Errorf("read queue layout migration source %s: %w", move.From, err)
+		}
+		frontmatter, _, err := models.ParseFrontmatter(string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("parse queue layout migration source %s: %w", move.From, err)
+		}
+		if err := validateArtifactSchemaStamp(frontmatter); err != nil {
+			return nil, fmt.Errorf("preflight queue layout migration source %s: %w", move.From, err)
+		}
+		id, _ := frontmatter["id"].(string)
+		ids = append(ids, id)
+		if _, err := os.Stat(move.To); err == nil {
+			if err := preflightArtifactSchemaPath(move.To); err != nil {
+				return nil, fmt.Errorf("preflight queue layout migration destination %s: %w", move.To, err)
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("inspect queue layout migration destination %s: %w", move.To, err)
+		}
+	}
+	return uniqueNonEmptyStrings(ids), nil
+}
+
+func preflightMigrationRollbackMoves(moves []migrationStateEntry) ([]string, error) {
+	ids := make([]string, 0, len(moves))
+	for _, move := range moves {
+		if _, err := os.Stat(move.To); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, fmt.Errorf("inspect queue layout rollback source %s: %w", move.To, err)
+		}
+		raw, err := os.ReadFile(move.To)
+		if err != nil {
+			return nil, fmt.Errorf("read queue layout rollback source %s: %w", move.To, err)
+		}
+		frontmatter, _, err := models.ParseFrontmatter(string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("parse queue layout rollback source %s: %w", move.To, err)
+		}
+		if err := validateArtifactSchemaStamp(frontmatter); err != nil {
+			return nil, fmt.Errorf("preflight queue layout rollback source %s: %w", move.To, err)
+		}
+		id, _ := frontmatter["id"].(string)
+		ids = append(ids, id)
+		if _, err := os.Stat(move.From); err == nil {
+			if err := preflightArtifactSchemaPath(move.From); err != nil {
+				return nil, fmt.Errorf("preflight queue layout rollback destination %s: %w", move.From, err)
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("inspect queue layout rollback destination %s: %w", move.From, err)
+		}
+	}
+	return uniqueNonEmptyStrings(ids), nil
 }

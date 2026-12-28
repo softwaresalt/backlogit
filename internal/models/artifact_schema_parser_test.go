@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -9,6 +10,20 @@ import (
 
 	"github.com/softwaresalt/backlogit/internal/models"
 )
+
+func TestArtifactMarshalJSONPreservesLargeIntegerCustomFields(t *testing.T) {
+	artifact := models.Artifact{
+		ID:           "223.001-T",
+		Title:        "precision",
+		Status:       models.StatusQueued,
+		ArtifactType: "task",
+		CustomFields: map[string]any{"large": int64(9007199254740993)},
+	}
+
+	data, err := json.Marshal(artifact)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"large":9007199254740993`)
+}
 
 func TestU223A02_ParseArtifactSchemaStrictly(t *testing.T) {
 	tests := []struct {

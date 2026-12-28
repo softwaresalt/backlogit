@@ -364,7 +364,7 @@ func TestShipmentLifecycleBarrier_SingularTypedMemberWriterWaits(t *testing.T) {
 		}
 	})
 
-	t.Run("standalone_non_member_remains_unbarriered", func(t *testing.T) {
+	t.Run("standalone_non_member_uses_lifecycle_barrier", func(t *testing.T) {
 		ws := setupShipmentWorkspace(t)
 		ctx := context.Background()
 		feature, err := CreateArtifact(ctx, ws, "standalone barrier feature", "feature")
@@ -412,12 +412,12 @@ func TestShipmentLifecycleBarrier_SingularTypedMemberWriterWaits(t *testing.T) {
 			}
 		}
 
-		require.False(t, barrierAttempted,
-			"standalone non-member writer was routed through the lifecycle-global barrier")
+		require.True(t, barrierAttempted,
+			"standalone non-member writer bypassed the lifecycle-global barrier")
 		require.False(t, timedOut,
 			"standalone non-member writer did not complete while the unrelated global barrier was held")
-		require.True(t, completedWhileHeld,
-			"standalone non-member writer waited on the unrelated global barrier")
+		require.False(t, completedWhileHeld,
+			"standalone non-member writer completed while the unrelated global barrier was held")
 		require.NoError(t, writerErr)
 	})
 }
