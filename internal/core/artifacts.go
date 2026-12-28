@@ -17,6 +17,7 @@ import (
 	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 	"github.com/softwaresalt/backlogit/internal/hooks"
 	"github.com/softwaresalt/backlogit/internal/models"
+	"github.com/softwaresalt/backlogit/internal/reserved"
 )
 
 // Option configures artifact creation.
@@ -132,7 +133,8 @@ func requireHeaderDef(ws *Workspace) error {
 }
 
 // CreateArtifact creates a new artifact with atomic file write.
-func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactType string, opts ...Option) (*models.Artifact, error) {
+func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactType string, opts ...Option) (created *models.Artifact, retErr error) {
+	callerCtx := ctx
 	if ws == nil || ws.Config == nil {
 		return nil, fmt.Errorf("workspace config is required")
 	}
@@ -148,6 +150,11 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	if err := rejectReservedSizingKeysOnCreate(o.Fields); err != nil {
 		return nil, err
 	}
+	for name := range o.Fields {
+		if reserved.IsArtifactSchemaName(name) {
+			return nil, fmt.Errorf("create carrying reserved custom field %q: %w", name, blerrors.ErrValidation)
+		}
+	}
 	if _, present := o.Fields[custodyArtifactKey]; present {
 		return nil, fmt.Errorf("create artifact %q carrying %s must route through governed custody operations: %w",
 			title, custodyArtifactKey, ErrCustodyUngovernedMutation)
@@ -156,7 +163,19 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		return nil, err
 	}
 
-	// Fire pre-create hooks.
+	// Refuse an already-incompatible workspace before any create-specific
+	// hook, lock, reservation, or directory operation. Reference-bearing
+	// creates still re-check below after lock B is acquired so a requirement
+	// change during lock acquisition cannot pass on stale state.
+	if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+		return nil, fmt.Errorf("create artifact %q: %w", title, err)
+	}
+
+	// Pre-create hooks are an advisory pre-allocator phase. Running them before
+	// the lifecycle and allocator locks lets independent creates enter
+	// concurrently while the initial schema gate above still refuses side
+	// effects for an already unsupported workspace. All persisted state remains
+	// protected by the post-lock gates below.
 	if ws.HookRunner != nil {
 		hookCtx := hooks.HookContext{
 			ArtifactType: artifactType,
@@ -176,6 +195,35 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		}
 	}
 
+	// Reference-bearing creates share the adoption barrier. Acquire it before
+	// the allocator and before the adoption-visible snapshot so nested callers
+	// that already hold the global use verified re-entry while every new holder
+	// follows lifecycle -> allocator -> C -> B lock order.
+	var releaseLifecycleLock func()
+	if createCarriesAdoptionVisibleReference(artifactType, o) {
+		lockedLifecycleCtx, unlockLifecycle, lockErr := lockShipmentLifecycleGlobalRawWithBoundedWait(
+			ctx,
+			ws,
+			"CreateArtifact",
+			lifecycleGlobalLockBoundedWait,
+		)
+		if lockErr != nil {
+			return nil, fmt.Errorf("create artifact %q: lock lifecycle global: %w", title, lockErr)
+		}
+		lifecycleUnlocked := false
+		releaseLifecycleLock = func() {
+			if lifecycleUnlocked {
+				return
+			}
+			lifecycleUnlocked = true
+			if err := unlockLifecycle(); err != nil {
+				slog.WarnContext(ctx, "release lifecycle lock after artifact create", "title", title, "error", err)
+			}
+		}
+		defer releaseLifecycleLock()
+		ctx = lockedLifecycleCtx
+	}
+
 	lockedCtx, unlockAlloc, allocErr := acquireIDAllocatorLock(ctx, ws)
 	if allocErr != nil {
 		return nil, fmt.Errorf("acquire id allocator lock: %w", allocErr)
@@ -192,38 +240,65 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	}
 	defer releaseAllocLock()
 
-	artifactID := ""
+	// The allocator is the create-path exclusion point. Re-read the persisted
+	// workspace requirement only after acquiring it so a create that waited
+	// cannot proceed with a stale requirement captured when the workspace was
+	// opened, and do so before allocating an ID or reserving any sequence.
+	if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+		return nil, fmt.Errorf("create artifact %q: %w", title, err)
+	}
+
+	// The allocator and, for reference-bearing creates, lifecycle global lock
+	// serialize the snapshot with every cooperating writer. Refresh both
+	// historical IDs and canonical refs after acquiring the locks so a prior
+	// workspace-wide snapshot cannot hide an ordinary create or an out-of-band
+	// file. Explicit CanonicalCache batches retain their batch-scoped snapshot.
+	preflightDiskIDs, canonical, snapshotErr := createPreflightSnapshot(lockedCtx, ws, o.canonicalCache)
+	if snapshotErr != nil {
+		return nil, fmt.Errorf("create artifact %q: preflight scan: %w", title, snapshotErr)
+	}
+	typedLayout := false
 	if ws.Config.QueueLayout != nil {
-		if _, levelErr := LevelForType(ws.Config.QueueLayout, artifactType); levelErr == nil {
-			nextTypedID, idErr := allocateTypedHierarchicalID(
-				lockedCtx,
-				ws,
-				o.ParentID,
-				artifactType,
-				typeConfig,
-				ws.Config.QueueLayout,
-			)
-			if idErr != nil {
-				return nil, fmt.Errorf("get next hierarchical id: %w", idErr)
-			}
-			artifactID = nextTypedID
+		_, levelErr := LevelForType(ws.Config.QueueLayout, artifactType)
+		typedLayout = levelErr == nil
+	}
+	preflightDiskMax := maxStandaloneOrdinalAmong(preflightDiskIDs, typeConfig)
+
+	artifactID := ""
+	reservedIDs, reservedErr := readReservedSequenceIDs(ws)
+	if reservedErr != nil {
+		return nil, fmt.Errorf("read reserved artifact ids: %w", reservedErr)
+	}
+	if typedLayout {
+		diskIDs := append(preflightDiskIDs, reservedIDs...)
+		nextTypedID, idErr := nextTypedHierarchicalID(
+			lockedCtx,
+			ws.DB,
+			diskIDs,
+			o.ParentID,
+			artifactType,
+			typeConfig,
+			ws.Config.QueueLayout,
+		)
+		if idErr != nil {
+			return nil, fmt.Errorf("get next hierarchical id: %w", idErr)
 		}
+		artifactID = nextTypedID
 	}
 	if artifactID == "" {
 		nextID, err := NextID(lockedCtx, ws.DB, artifactType, typeConfig)
 		if err != nil {
 			return nil, fmt.Errorf("get next id: %w", err)
 		}
-		diskMax, diskErr := MaxDiskArtifactSequence(ws, typeConfig)
-		if diskErr != nil {
-			return nil, fmt.Errorf("get next id: scan disk history: %w", diskErr)
+		diskMax := preflightDiskMax
+		if reservedMax := maxStandaloneOrdinalAmong(reservedIDs, typeConfig); reservedMax > diskMax {
+			diskMax = reservedMax
 		}
 		if diskMax >= nextID {
 			nextID = diskMax + 1
 		}
 		artifactID = ResolveName(typeConfig, title, nextID, ws.Config.MaxSlugLength)
 	}
-
 	// 066.002-T: Single pre-write chokepoint guarding canonical ID uniqueness.
 	// The DB-backed allocators (NextID / NextTypedHierarchicalID) derive the next
 	// ID from the SQLite index, which can lag the filesystem (e.g. a stale-index
@@ -238,35 +313,8 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 	// backlog). Each successful create records its ID back into the cache below,
 	// so within-batch collisions are still detected without a re-scan. Single
 	// interactive creates pass no cache and scan per call, exactly as before.
-	var canonical map[string][]artifactRef
-	if o.canonicalCache != nil {
-		// Seed a zero-value (externally constructed) cache on first use so an
-		// unseeded refs map cannot bypass the uniqueness guard; a cache built via
-		// NewCanonicalCache is already seeded and this is a no-op.
-		if err := o.canonicalCache.ensureSeeded(ws); err != nil {
-			return nil, fmt.Errorf("create artifact %q: canonical uniqueness scan: %w", artifactID, err)
-		}
-		canonical = o.canonicalCache.refs
-	} else {
-		scanned, scanErr := scanCanonicalArtifactsFn(ws)
-		if scanErr != nil {
-			return nil, fmt.Errorf("create artifact %q: canonical uniqueness scan: %w", artifactID, scanErr)
-		}
-		canonical = scanned
-	}
-	if existing := canonical[artifactID]; len(existing) > 0 {
+	if len(canonical[artifactID]) > 0 {
 		return nil, fmt.Errorf("create artifact %q: %w", artifactID, blerrors.ErrIDCollision)
-	}
-
-	if beforeCreate, ok := lockedCtx.Value(shipmentOperationBeforeCreateContextKey{}).(func(context.Context, string) error); ok && beforeCreate != nil {
-		if err := beforeCreate(lockedCtx, artifactID); err != nil {
-			return nil, fmt.Errorf("record pre-create ownership for %q: %w", artifactID, err)
-		}
-	}
-
-	seqPreimage, preErr := captureIDSequencePreimage(lockedCtx, ws)
-	if preErr != nil {
-		return nil, fmt.Errorf("capture id sequence preimage for %q: %w", artifactID, preErr)
 	}
 
 	status := o.Status
@@ -344,6 +392,84 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 		return nil, fmt.Errorf("validate artifact: %w", err)
 	}
 
+	var adoptionReferencePaths map[string]string
+	if createCarriesAdoptionVisibleReference(artifactType, o) {
+		paths, pathsErr := captureCreateAdoptionReferencePaths(ctx, ws, artifact)
+		if pathsErr != nil {
+			return nil, pathsErr
+		}
+		adoptionReferencePaths = paths
+	}
+
+	var releaseCreatedArtifactLock func()
+	if createCarriesAdoptionVisibleReference(artifactType, o) {
+		artifactLockPath, pathErr := artifactMutationLockPath(ws, artifact.ID)
+		if pathErr != nil {
+			return nil, fmt.Errorf("resolve created artifact mutation lock %s: %w", artifact.ID, pathErr)
+		}
+		artifactUnlock, artifactLockErr := lockTaskFileWithHeartbeat(
+			lockedCtx,
+			artifactLockPath,
+			defaultGateLockBoundedWait,
+			defaultGateLockHeartbeat,
+		)
+		if artifactLockErr != nil {
+			return nil, fmt.Errorf("lock created artifact %s: %w", artifact.ID, artifactLockErr)
+		}
+		if gateErr := gateArtifactMutationWorkspaceRequirement(ws); gateErr != nil {
+			if unlockErr := artifactUnlock(); unlockErr != nil {
+				return nil, errors.Join(
+					gateErr,
+					fmt.Errorf("release created artifact mutation lock after workspace requirement refusal: %w", unlockErr),
+				)
+			}
+			return nil, fmt.Errorf("create artifact %q: %w", title, gateErr)
+		}
+		artifactUnlocked := false
+		releaseCreatedArtifactLock = func() {
+			if artifactUnlocked {
+				return
+			}
+			artifactUnlocked = true
+			if err := artifactUnlock(); err != nil {
+				slog.WarnContext(ctx, "release created artifact mutation lock", "artifact_id", artifact.ID, "error", err)
+			}
+		}
+		defer releaseCreatedArtifactLock()
+		ctx = lockedCtx
+
+		// Adoption either precedes this barrier and changes the referenced IDs,
+		// or it follows and observes the newly visible artifact. Re-reading all
+		// adoption-visible references prevents a create that lost the race from
+		// persisting stale old IDs.
+		if err := validateCreateAdoptionReferences(adoptionReferencePaths, artifact); err != nil {
+			return nil, err
+		}
+	}
+
+	seqPreimage, preErr := captureIDSequencePreimage(lockedCtx, ws)
+	if preErr != nil {
+		return nil, fmt.Errorf("capture id sequence preimage for %q: %w", artifactID, preErr)
+	}
+	if err := reserveIDSequenceWithPreimage(lockedCtx, ws, seqPreimage, artifactID); err != nil {
+		return nil, fmt.Errorf("reserve artifact id %s: %w", artifactID, err)
+	}
+	reservationNeedsRollback := true
+	defer func() {
+		if !reservationNeedsRollback {
+			return
+		}
+		if err := unreserveIDSequences(lockedCtx, ws, shipmentOperationID(ctx), []string{artifactID}); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("rollback reserved artifact id %s: %w", artifactID, err))
+		}
+	}()
+
+	if beforeCreate, ok := lockedCtx.Value(shipmentOperationBeforeCreateContextKey{}).(func(context.Context, string) error); ok && beforeCreate != nil {
+		if err := beforeCreate(lockedCtx, artifactID); err != nil {
+			return nil, fmt.Errorf("record pre-create ownership for %q: %w", artifactID, err)
+		}
+	}
+
 	backlogitDir := WorkspaceStorageRoot(ws.RootPath)
 	var dir string
 	if registry, regErr := config.LoadRegistry(backlogitDir); regErr == nil {
@@ -397,6 +523,12 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 					_ = os.Remove(tmpPath)
 					return fmt.Errorf("rename artifact file: %w", err)
 				}
+				// The file is the adoption-visible commit point. Release the
+				// global barrier immediately after publication while retaining
+				// the new artifact's mutation lock through DB projection.
+				if releaseLifecycleLock != nil {
+					releaseLifecycleLock()
+				}
 				return nil
 			},
 			Compensate: func(context.Context) error {
@@ -445,30 +577,31 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 			})
 		}
 	}
-	if seqPreimage.enabled {
-		steps = append(steps, MutationStep{
-			Name: "id-sequence-reservation",
-			Apply: func(stepCtx context.Context) error {
-				if err := reserveIDSequenceWithPreimage(stepCtx, ws, seqPreimage, artifact.ID); err != nil {
-					return fmt.Errorf("reserve artifact id %s: %w", artifact.ID, err)
-				}
-				return nil
-			},
-			Compensate: func(compCtx context.Context) error {
-				if err := restoreIDSequencePreimage(compCtx, ws, seqPreimage); err != nil {
-					return fmt.Errorf("restore id sequence preimage for %s: %w", artifact.ID, err)
-				}
-				return nil
-			},
-		})
-	}
+
+	// Reservation is committed before the expensive preflight work and remains
+	// represented as a compensated mutation step for recovery accounting. Its
+	// rollback is performed by the deferred unreserve operation, which removes
+	// only this create's ID and cannot clobber a later concurrent reservation.
+	steps = append(steps, MutationStep{
+		Name:       "id-sequence-reservation",
+		Apply:      func(context.Context) error { return nil },
+		Compensate: func(context.Context) error { return nil },
+	})
+
 	if err := MutationEnvelope(lockedCtx, steps); err != nil {
 		return nil, fmt.Errorf("create artifact %s: %w", artifact.ID, err)
 	}
+	reservationNeedsRollback = false
+	if releaseLifecycleLock != nil {
+		releaseLifecycleLock()
+	}
+	if releaseCreatedArtifactLock != nil {
+		releaseCreatedArtifactLock()
+	}
 
 	// 070.001-T: when this create is part of a batch, register the freshly
-	// written ID into the shared cache so later creates in the same batch detect
-	// a collision against it without re-scanning the filesystem.
+	// written ID into both cache views so later creates in the same batch
+	// detect collisions and allocate past it without re-scanning the filesystem.
 	if o.canonicalCache != nil {
 		o.canonicalCache.record(artifactID, filePath)
 	}
@@ -487,10 +620,72 @@ func CreateArtifact(ctx context.Context, ws *Workspace, title string, artifactTy
 			Workspace: ws.RootPath,
 			TopLevel:  true,
 		}
-		ws.HookRunner.FirePost(ctx, hooks.HookCreateArtifact, hookCtx)
+		ws.HookRunner.FirePost(callerCtx, hooks.HookCreateArtifact, hookCtx)
 	}
 
 	return artifact, nil
+}
+
+func createCarriesAdoptionVisibleReference(artifactType string, o *createOptions) bool {
+	if o == nil {
+		return false
+	}
+	if o.ParentID != "" || len(o.Dependencies) > 0 {
+		return true
+	}
+	if artifactType != "shipment" || o.Fields == nil {
+		return false
+	}
+	_, carriesItems := o.Fields["items"]
+	return carriesItems
+}
+
+func captureCreateAdoptionReferencePaths(
+	ctx context.Context,
+	ws *Workspace,
+	artifact *models.Artifact,
+) (map[string]string, error) {
+	ids := make([]string, 0, len(artifact.Dependencies)+1)
+	ids = append(ids, artifact.ParentID)
+	for _, dependency := range artifact.Dependencies {
+		ids = append(ids, dependency.ID)
+	}
+	if artifact.ArtifactType == "shipment" {
+		ids = append(ids, NormalizeShipmentItems(artifact)...)
+	}
+	ids = uniqueNonEmptyStrings(ids)
+	paths := make(map[string]string, len(ids))
+	for _, id := range ids {
+		_, path, err := findArtifactWithPath(ctx, ws, id)
+		// Missing dependency/item references are not created by adoption and
+		// retain the existing write-path behavior (for example, the database
+		// foreign-key failure and its compensation envelope). Only capture
+		// references that currently exist so revalidation remains an adoption
+		// race guard rather than a new validation gate.
+		if errors.Is(err, blerrors.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("capture create reference %s before lifecycle barrier: %w", id, err)
+		}
+		paths[id] = path
+	}
+	return paths, nil
+}
+
+func validateCreateAdoptionReferences(paths map[string]string, artifact *models.Artifact) error {
+	for id, path := range paths {
+		current, _, err := parseFile(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return fmt.Errorf("revalidate create reference %s after lifecycle barrier: path renamed: %w", id, blerrors.ErrNotFound)
+		case err != nil:
+			return fmt.Errorf("revalidate create reference %s after lifecycle barrier: %w", id, err)
+		case current.ID != id:
+			return fmt.Errorf("revalidate create reference %s after lifecycle barrier: path now contains %s: %w", id, current.ID, blerrors.ErrNotFound)
+		}
+	}
+	return nil
 }
 
 func validateArtifactParent(ctx context.Context, ws *Workspace, artifactType string, parentID string) error {
@@ -580,6 +775,13 @@ func UpdateArtifact(ctx context.Context, ws *Workspace, id string, updates map[s
 func updateArtifactUngated(ctx context.Context, ws *Workspace, id string, updates map[string]any) (*models.Artifact, error) {
 	if _, hasID := updates["id"]; hasID {
 		return nil, fmt.Errorf("field %q is immutable and cannot be changed", "id")
+	}
+	if fields, ok := updates["custom_fields"].(map[string]any); ok {
+		for name := range fields {
+			if reserved.IsArtifactSchemaName(name) {
+				return nil, fmt.Errorf("update carrying reserved custom field %q: %w", name, blerrors.ErrValidation)
+			}
+		}
 	}
 
 	lockedLifecycleCtx, globalUnlock, globalLockErr := lockShipmentLifecycleGlobal(ctx, ws)
@@ -1098,6 +1300,9 @@ func writeArtifactFileGoverned(
 	if artifact == nil {
 		return fmt.Errorf("refusing to write a nil artifact: %w", blerrors.ErrValidation)
 	}
+	if err := validateGovernedArtifactSchemaRewrite(artifact, filePath, currentPath); err != nil {
+		return fmt.Errorf("validate governed artifact schema rewrite %s: %w", artifact.ID, err)
+	}
 
 	// Enforce the archive-provenance invariant at the write boundary itself.
 	// This choke point funnels every production rewrite, so it is the single
@@ -1178,6 +1383,52 @@ func writeArtifactFileGoverned(
 	content := models.SerializeFrontmatter(fm, artifact.Description)
 	if err := atomicfile.WriteFileAtomicWithOptions(filePath, []byte(content), atomicfile.Options{DurableWrites: durable}); err != nil {
 		return fmt.Errorf("write artifact file: %w", err)
+	}
+	return nil
+}
+
+func validateGovernedArtifactSchemaRewrite(artifact *models.Artifact, filePath, currentPath string) error {
+	replacement := artifact.ToFrontmatterMap()
+	if artifact.ArtifactSchemaError != "" {
+		return fmt.Errorf(
+			"validate replacement artifact schema %q: %w: %s",
+			artifact.ID,
+			blerrors.ErrArtifactSchemaInvalid,
+			artifact.ArtifactSchemaError,
+		)
+	}
+	if err := models.ValidateArtifactSchemaRewrite(nil, replacement); err != nil {
+		return fmt.Errorf("validate replacement artifact schema %q: %w", artifact.ID, err)
+	}
+
+	paths := make([]string, 0, 2)
+	seen := make(map[string]struct{}, 2)
+	for _, candidate := range []string{filePath, currentPath} {
+		if candidate == "" {
+			continue
+		}
+		cleaned := filepath.Clean(candidate)
+		if _, ok := seen[cleaned]; ok {
+			continue
+		}
+		seen[cleaned] = struct{}{}
+		paths = append(paths, cleaned)
+	}
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
+			return fmt.Errorf("read existing artifact %q for schema validation: %w", path, err)
+		}
+		existing, _, err := models.ParseFrontmatter(string(raw))
+		if err != nil {
+			return fmt.Errorf("parse existing artifact %q for schema validation: %w", path, err)
+		}
+		if err := models.ValidateArtifactSchemaRewrite(existing, replacement); err != nil {
+			return fmt.Errorf("validate artifact schema rewrite for %q: %w", path, err)
+		}
 	}
 	return nil
 }
@@ -1281,14 +1532,38 @@ func AddArtifactLink(ctx context.Context, ws *Workspace, sourceID, targetID, lin
 	if !valid {
 		return fmt.Errorf("%w: %q", blerrors.ErrInvalidLinkType, linkType)
 	}
+	preLockSource, err := findArtifact(ctx, ws, sourceID)
+	if err != nil {
+		return fmt.Errorf("find source artifact %s: %w", sourceID, err)
+	}
+	preLockArchivedStatus := preLockSource.ArchivedStatus
+
+	// Preserve the deterministic pre-lock mutation seam: production is nil,
+	// while stale-snapshot tests can commit a competing writer before B.
+	if persistArtifactPreLockHook != nil {
+		persistArtifactPreLockHook(sourceID)
+	}
+	lifecycleCtx, globalUnlock, lifecycleErr := lockShipmentLifecycleGlobal(ctx, ws)
+	if lifecycleErr != nil {
+		return fmt.Errorf("add link: lock shipment lifecycle: %w", lifecycleErr)
+	}
+	defer func() {
+		if err := globalUnlock(); err != nil {
+			slog.WarnContext(ctx, "release shipment lifecycle lock after adding artifact link", "source_id", sourceID, "error", err)
+		}
+	}()
+	ctx = lifecycleCtx
+	lockedCtx, unlock, lockErr := lockArtifactMutations(ctx, ws, []string{sourceID})
+	if lockErr != nil {
+		return fmt.Errorf("lock source artifact %s: %w", sourceID, lockErr)
+	}
+	defer func() { _ = unlock() }()
+	ctx = lockedCtx
 
 	source, err := findArtifact(ctx, ws, sourceID)
 	if err != nil {
 		return fmt.Errorf("find source artifact %s: %w", sourceID, err)
 	}
-	// Captured BEFORE any lock is acquired, for the stale-snapshot guard
-	// below (167.019-T).
-	preLockArchivedStatus := source.ArchivedStatus
 	if _, err := loadArtifact(ctx, ws, targetID); err != nil {
 		return fmt.Errorf("load target artifact %s: %w", targetID, err)
 	}
@@ -1319,11 +1594,35 @@ func AddArtifactLink(ctx context.Context, ws *Workspace, sourceID, targetID, lin
 // Markdown is persisted before clearing its cache row so a failed write leaves both
 // representations unchanged and cannot resurrect an explicit removal.
 func RemoveArtifactLink(ctx context.Context, ws *Workspace, sourceID, targetID, linkType string) error {
+	preLockSource, err := findArtifact(ctx, ws, sourceID)
+	if err != nil {
+		return fmt.Errorf("find source artifact %s: %w", sourceID, err)
+	}
+	preLockArchivedStatus := preLockSource.ArchivedStatus
+	if persistArtifactPreLockHook != nil {
+		persistArtifactPreLockHook(sourceID)
+	}
+	lifecycleCtx, globalUnlock, lifecycleErr := lockShipmentLifecycleGlobal(ctx, ws)
+	if lifecycleErr != nil {
+		return fmt.Errorf("remove link: lock shipment lifecycle: %w", lifecycleErr)
+	}
+	defer func() {
+		if err := globalUnlock(); err != nil {
+			slog.WarnContext(ctx, "release shipment lifecycle lock after removing artifact link", "source_id", sourceID, "error", err)
+		}
+	}()
+	ctx = lifecycleCtx
+	lockedCtx, unlock, lockErr := lockArtifactMutations(ctx, ws, []string{sourceID})
+	if lockErr != nil {
+		return fmt.Errorf("lock source artifact %s: %w", sourceID, lockErr)
+	}
+	defer func() { _ = unlock() }()
+	ctx = lockedCtx
+
 	source, err := findArtifact(ctx, ws, sourceID)
 	if err != nil {
 		return fmt.Errorf("find source artifact %s: %w", sourceID, err)
 	}
-	preLockArchivedStatus := source.ArchivedStatus
 	filtered := source.Links[:0]
 	removed := false
 	for _, link := range source.Links {

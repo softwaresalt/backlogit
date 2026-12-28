@@ -1,0 +1,18 @@
+---
+archived_from: .backlogit/queue/900.003-T.md
+artifact_type: task
+created_at: 2026-04-08T16:34:37.6201912-07:00
+custom_fields:
+  complexity: low
+  size: S
+id: 900.003-T
+labels:
+  - historical
+parent_id: 900-F
+priority: medium
+status: archived
+title: Historical archive without archived status
+updated_at: 2026-04-08T17:02:27.6652216-07:00
+---
+
+This fixture preserves an archived artifact written before archived_status was added.

@@ -462,21 +462,67 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 	if targetStatus == models.ArtifactStatus(ShipmentShipped) {
 		return nil, fmt.Errorf("bulk update to shipped is not supported for shipments; use the ShipShipment operation: %w", blerrors.ErrShipmentShippedRequiresEnvelope)
 	}
-	lockedCtx, globalUnlock, lockErr := lockShipmentLifecycleGlobal(ctx, ws)
-	if lockErr != nil {
-		return nil, fmt.Errorf("lock shipment lifecycle for bulk update: %w", lockErr)
+
+	result := &BulkUpdateResult{}
+	// Preserve the persist pre-lock test seam's contract: it models a competing
+	// writer that commits before this aggregate acquires its own target locks.
+	// In production the seam is nil, so all operation writes still follow the
+	// aggregate preflight and lock acquisition below.
+	if persistArtifactPreLockHook != nil {
+		for _, id := range itemIDs {
+			persistArtifactPreLockHook(id)
+		}
+	}
+	lockedLifecycleCtx, releaseLifecycle, err := LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return nil, fmt.Errorf("lock artifact mutation lifecycle for bulk update: %w", err)
 	}
 	defer func() {
-		if unlockErr := globalUnlock(); unlockErr != nil {
-			slog.WarnContext(ctx, "release shipment lifecycle lock after bulk update", "error", unlockErr)
+		if unlockErr := releaseLifecycle(); unlockErr != nil {
+			slog.WarnContext(ctx, "release lifecycle lock after bulk update", "error", unlockErr)
+		}
+	}()
+
+	lockedCtx, releaseArtifactLocks, lockErr := lockArtifactMutations(lockedLifecycleCtx, ws, itemIDs)
+	if lockErr != nil {
+		return nil, fmt.Errorf("lock artifacts for bulk update: %w", lockErr)
+	}
+	defer func() {
+		if unlockErr := releaseArtifactLocks(); unlockErr != nil {
+			slog.WarnContext(ctx, "release artifact locks after bulk update", "error", unlockErr)
 		}
 	}()
 	ctx = lockedCtx
 
-	result := &BulkUpdateResult{}
+	fresh := make(map[string]*models.Artifact, len(itemIDs))
+	preflightIDs := make([]string, 0, len(itemIDs))
 	for _, id := range itemIDs {
+		if _, err := FindArtifactPath(ctx, ws, id); err != nil {
+			if errors.Is(err, blerrors.ErrNotFound) {
+				result.Failed = append(result.Failed, id)
+				continue
+			}
+			return nil, fmt.Errorf("find bulk update schema preflight target %s: %w", id, err)
+		}
+		preflightIDs = append(preflightIDs, id)
+	}
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightIDs); err != nil {
+		return nil, fmt.Errorf("preflight bulk update artifact schemas: %w", err)
+	}
+	for _, id := range preflightIDs {
 		artifact, err := findArtifact(ctx, ws, id)
 		if err != nil {
+			slog.WarnContext(ctx, "bulk update status: artifact not found after lock acquisition, skipping",
+				"id", id, "error", err)
+			result.Failed = append(result.Failed, id)
+			continue
+		}
+		fresh[id] = artifact
+	}
+
+	for _, id := range preflightIDs {
+		artifact := fresh[id]
+		if artifact == nil {
 			continue
 		}
 		if artifact.ArtifactType == "shipment" &&
@@ -487,16 +533,13 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 			return result, nil
 		}
 	}
-	for _, id := range itemIDs {
-		artifact, err := findArtifact(ctx, ws, id)
-		if err != nil {
-			slog.WarnContext(ctx, "bulk update status: artifact not found, skipping",
-				"id", id, "error", err)
-			result.Failed = append(result.Failed, id)
+	for _, id := range preflightIDs {
+		artifact := fresh[id]
+		if artifact == nil {
 			continue
 		}
 		previousStatus := artifact.Status
-		preLockArchivedStatus := artifact.ArchivedStatus
+		lockedArchivedStatus := artifact.ArchivedStatus
 		artifact.Status = targetStatus
 		artifact.UpdatedAt = models.NowUTC()
 		if err := persistArtifactWithGuard(
@@ -504,7 +547,7 @@ func BulkUpdateStatus(ctx context.Context, _ *sql.DB, ws *Workspace, itemIDs []s
 			ws,
 			artifact,
 			shouldRelocateOnStatusChange(previousStatus, artifact.Status),
-			guardArchivedStatusUnchangedSince(ws, id, preLockArchivedStatus),
+			guardArchivedStatusUnchangedSince(ws, id, lockedArchivedStatus),
 		); err != nil {
 			slog.WarnContext(ctx, "bulk update status: persist failed, skipping",
 				"id", id, "error", err)

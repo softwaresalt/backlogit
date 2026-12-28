@@ -106,6 +106,12 @@ func buildDetailMap(ctx context.Context, ws *core.Workspace, fm map[string]any, 
 	for k, v := range fm {
 		detail[k] = v
 	}
+	delete(detail, "artifact_schema")
+	delete(detail, "artifact_schema_error")
+	delete(detail, "artifact_schema_unsupported")
+	for key, value := range models.ArtifactSchemaJSONFromFrontmatter(fm) {
+		detail[key] = value
+	}
 	if body != "" {
 		detail["body"] = strings.TrimSpace(body)
 	}

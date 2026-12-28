@@ -4,16 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/softwaresalt/backlogit/internal/core"
-	"github.com/softwaresalt/backlogit/internal/db"
-	"github.com/softwaresalt/backlogit/internal/models"
-	"github.com/softwaresalt/backlogit/internal/parser"
 )
 
 // newUpdateCommand creates the `backlogit update` command.
@@ -259,78 +254,8 @@ when complexity is set or cleared.`,
 
 			// Apply section updates if any.
 			if len(sectionUpdates) > 0 {
-				// Resolve the file path after any frontmatter-driven relocation
-				// (e.g., a status change moving the file from queue/ to archive/).
-				filePath, err := core.FindArtifactPath(ctx, ws, id)
-				if err != nil {
-					return err
-				}
-				raw, readErr := os.ReadFile(filePath)
-				if readErr != nil {
-					return fmt.Errorf("read artifact file: %w", readErr)
-				}
-				fm, body, parseErr := models.ParseFrontmatter(string(raw))
-				if parseErr != nil {
-					return parseErr
-				}
-				// Apply each section update independently so that a missing
-				// section is appended without re-appending sections that already
-				// exist (which would duplicate them), and a malformed section
-				// (BEGIN with no matching END) surfaces an error instead of being
-				// masked by a blind append. Sort for deterministic output.
-				sectionNames := make([]string, 0, len(sectionUpdates))
-				for name := range sectionUpdates {
-					sectionNames = append(sectionNames, name)
-				}
-				sort.Strings(sectionNames)
-				// Reject names that would produce unparseable markers before any
-				// write, matching the MCP path so neither surface can persist a
-				// corrupt section.
-				for _, name := range sectionNames {
-					if nameErr := parser.ValidateSectionName(name); nameErr != nil {
-						return nameErr
-					}
-				}
-				newBody := body
-				for _, name := range sectionNames {
-					value := sectionUpdates[name]
-					updated, writeErr := parser.WriteSection(newBody, name, value)
-					if writeErr != nil {
-						// A genuinely absent section is appended; any other error
-						// (malformed markers or otherwise) is surfaced so the write
-						// never silently duplicates or masks corruption.
-						if errors.Is(writeErr, parser.ErrSectionNotFound) {
-							newBody += "\n\n<!-- BEGIN:" + name + " -->\n" + value + "\n<!-- END:" + name + " -->"
-							continue
-						}
-						return fmt.Errorf("update section %q: %w", name, writeErr)
-					}
-					newBody = updated
-				}
-
-				// Bump updated_at so callers can detect the change.
-				now := models.NowUTC()
-				fm["updated_at"] = now
-
-				newContent := models.SerializeFrontmatter(fm, newBody)
-				tmp := filePath + ".tmp"
-				if writeErr2 := os.WriteFile(tmp, []byte(newContent), 0o644); writeErr2 != nil {
-					os.Remove(tmp) //nolint:errcheck
-					return fmt.Errorf("write artifact: %w", writeErr2)
-				}
-				if renameErr := os.Rename(tmp, filePath); renameErr != nil {
-					os.Remove(tmp) //nolint:errcheck
-					return fmt.Errorf("rename artifact: %w", renameErr)
-				}
-
-				// Sync the updated artifact into the DB index.
-				sectionArtifact, parseArtErr := models.ArtifactFromFrontmatter(fm, newBody)
-				if parseArtErr != nil {
-					return fmt.Errorf("parse artifact after section write: %w", parseArtErr)
-				}
-				sectionArtifact.UpdatedAt = now
-				if upsertErr := db.UpsertItem(ctx, ws.DB, sectionArtifact); upsertErr != nil {
-					return fmt.Errorf("sync index after section write: %w", upsertErr)
+				if _, writeErr := core.WriteArtifactSections(ctx, ws, id, sectionUpdates); writeErr != nil {
+					return fmt.Errorf("update artifact sections: %w", writeErr)
 				}
 			}
 

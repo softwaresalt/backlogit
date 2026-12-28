@@ -106,6 +106,23 @@ func UpdateArtifactWithGate(ctx context.Context, ws *Workspace, id string, updat
 	}()
 	ctx = lockedCtx
 
+	itemLogCtx, itemLogUnlock, err := lockItemLogsSorted(ctx, ws, []string{id})
+	if err != nil {
+		return nil, nil, fmt.Errorf("lock artifact update %s item log: %w", id, err)
+	}
+	defer itemLogUnlock()
+	ctx = itemLogCtx
+
+	artifactCtx, artifactUnlock, err := lockArtifactMutations(ctx, ws, []string{id})
+	if err != nil {
+		return nil, nil, fmt.Errorf("lock artifact update %s: %w", id, err)
+	}
+	defer func() { _ = artifactUnlock() }()
+	ctx = artifactCtx
+	if err := preflightArtifactSchemaScope(ctx, ws, []string{id}); err != nil {
+		return nil, nil, fmt.Errorf("preflight artifact update %s schema: %w", id, err)
+	}
+
 	// Cheap peek (no lock) to decide whether the gate applies.
 	peek, err := findArtifact(ctx, ws, id)
 	if err != nil {

@@ -34,7 +34,7 @@ func TestU172_RemoveArtifactLinkRejectsArchivedStatusStaleWrite(t *testing.T) {
 	assert.Equal(t, string(ShipmentShipped), updated.ArchivedStatus)
 }
 
-func TestU172_BulkUpdateStatusReportsArchivedStatusStaleWrite(t *testing.T) {
+func TestU172_BulkUpdateStatusUsesLockedFreshArchivedStatusSnapshot(t *testing.T) {
 	ctx := context.Background()
 	ws := setupShipmentWorkspace(t)
 	feature, err := CreateArtifact(ctx, ws, "stale bulk feature", "feature")
@@ -49,13 +49,14 @@ func TestU172_BulkUpdateStatusReportsArchivedStatusStaleWrite(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	assert.Equal(t, 0, result.Succeeded)
-	assert.Contains(t, result.Failed, task.ID)
+	assert.Equal(t, 1, result.Succeeded)
+	assert.Empty(t, result.Failed)
 	updated := readArtifactForTest(t, ctx, ws, task.ID)
-	assert.Equal(t, string(ShipmentShipped), updated.ArchivedStatus)
+	assert.Equal(t, models.StatusActive, updated.Status)
+	assert.Empty(t, updated.ArchivedStatus)
 }
 
-func TestU172_BulkUpdateStatusRecordsTypedArchivedStatusConflict(t *testing.T) {
+func TestU172_BulkUpdateStatusDoesNotReportPreLockArchivedStatusConflict(t *testing.T) {
 	ctx := context.Background()
 	ws := setupShipmentWorkspace(t)
 	feature, err := CreateArtifact(ctx, ws, "typed conflict feature", "feature")
@@ -70,15 +71,12 @@ func TestU172_BulkUpdateStatusRecordsTypedArchivedStatusConflict(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	require.Equal(t, []string{task.ID}, result.Failed)
-	require.Len(t, result.FailedDetails, 1)
-	detail := result.FailedDetails[0]
-	assert.Equal(t, task.ID, detail.ID)
-	assert.ErrorIs(t, detail.Err, blerrors.ErrShipmentConflict)
-	assert.Equal(t, string(models.StatusArchived), detail.FromStatus)
-	assert.Equal(t, string(models.StatusActive), detail.ToStatus)
+	assert.Equal(t, 1, result.Succeeded)
+	assert.Empty(t, result.Failed)
+	assert.Empty(t, result.FailedDetails)
 	updated := readArtifactForTest(t, ctx, ws, task.ID)
-	assert.Equal(t, string(ShipmentShipped), updated.ArchivedStatus)
+	assert.Equal(t, models.StatusActive, updated.Status)
+	assert.Empty(t, updated.ArchivedStatus)
 }
 
 func TestU172_RemoveArtifactLinkGuardTreatsMissingArtifactAsConflict(t *testing.T) {
@@ -120,7 +118,7 @@ func TestU172_RemoveArtifactLinkPreservesDBOnlyPolicyAndNoOpBranch(t *testing.T)
 		assert.False(t, strings.Contains(string(data), dbOnlyTarget.ID), "database-only link must not be merged into Markdown")
 	})
 
-	t.Run("early database-only branch stays unguarded", func(t *testing.T) {
+	t.Run("database-only branch joins artifact mutation guard", func(t *testing.T) {
 		ws := setupShipmentWorkspace(t)
 		source, err := CreateArtifact(ctx, ws, "early branch source", "feature")
 		require.NoError(t, err)
@@ -134,7 +132,7 @@ func TestU172_RemoveArtifactLinkPreservesDBOnlyPolicyAndNoOpBranch(t *testing.T)
 
 		require.NoError(t, RemoveArtifactLink(ctx, ws, source.ID, target.ID, "informs"))
 
-		assert.False(t, called, "early db-only removal must not enter guarded persist")
+		assert.True(t, called, "db-only removal must enter the artifact mutation guard")
 		links, err := db.GetLinks(ctx, ws.DB, source.ID)
 		require.NoError(t, err)
 		assert.Empty(t, links)

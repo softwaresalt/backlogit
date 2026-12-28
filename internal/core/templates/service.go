@@ -115,31 +115,11 @@ func (s *Service) Update(ctx context.Context, ws *core.Workspace, id string, sec
 		return nil, err
 	}
 
-	newBody, err := parser.WriteSections(renderTemplateBody(body, artifact.Title), sections)
+	updated, err := core.WriteArtifactSections(ctx, ws, id, sections)
 	if err != nil {
-		return nil, fmt.Errorf("write sections: %w", err)
+		return nil, fmt.Errorf("write artifact sections: %w", err)
 	}
-
-	now := models.NowUTC()
-	artifact.Description = newBody
-	artifact.UpdatedAt = now
-	fm["updated_at"] = now
-
-	newContent := models.SerializeFrontmatter(fm, newBody)
-	tmp := filePath + ".tmp"
-	if err := os.WriteFile(tmp, []byte(newContent), 0o644); err != nil {
-		return nil, fmt.Errorf("write artifact: %w", err)
-	}
-	if err := os.Rename(tmp, filePath); err != nil {
-		os.Remove(tmp) //nolint:errcheck
-		return nil, fmt.Errorf("rename artifact: %w", err)
-	}
-
-	if err := db.UpsertItem(ctx, ws.DB, artifact); err != nil {
-		return nil, fmt.Errorf("sync index after section update: %w", err)
-	}
-
-	return artifact, nil
+	return updated, nil
 }
 
 // GetSection extracts the content of a named section from an artifact.

@@ -37,7 +37,11 @@ func TestNewWorkspaceWithoutRecoveryForTest_IsolatesRecoveryState(t *testing.T) 
 
 	isolatedCtx, cancelIsolated := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancelIsolated()
-	isolatedWorkspace, err := core.NewWorkspaceWithoutRecoveryForTest(isolatedCtx, root)
+	isolatedWorkspace, err := core.NewWorkspace(
+		isolatedCtx,
+		root,
+		core.WithWorkspaceAutoRecovery(false),
+	)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, isolatedWorkspace.Close()) })
 

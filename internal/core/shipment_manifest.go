@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 
@@ -358,10 +359,13 @@ func ReorderShipment(
 		}
 	}()
 
-	if _, err := GetShipment(ctx, ws, shipmentID); err != nil {
+	preLockShipment, err := readShipmentFromDiskReadOnly(ws, shipmentID)
+	if err != nil {
 		return nil, err
 	}
-	lockedCtx, artifactUnlock, err := lockArtifactMutations(ctx, ws, []string{shipmentID})
+	preLockMembers := NormalizeShipmentItems(preLockShipment)
+	lockIDs := uniqueNonEmptyStrings(append([]string{shipmentID}, preLockMembers...))
+	lockedCtx, artifactUnlock, err := lockArtifactMutations(ctx, ws, lockIDs)
 	if err != nil {
 		return nil, fmt.Errorf("lock shipment %s reorder aggregate: %w", shipmentID, err)
 	}
@@ -375,6 +379,13 @@ func ReorderShipment(
 	shipment, err := readShipmentFromDiskReadOnly(ws, shipmentID)
 	if err != nil {
 		return nil, err
+	}
+	if !slices.Equal(preLockMembers, NormalizeShipmentItems(shipment)) {
+		return nil, fmt.Errorf("shipment %s membership changed while acquiring reorder locks: %w",
+			shipmentID, blerrors.ErrShipmentConflict)
+	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s reorder artifact schemas: %w", shipmentID, err)
 	}
 	plan, err := planReorder(ctx, ws, shipment, opts)
 	if err != nil {

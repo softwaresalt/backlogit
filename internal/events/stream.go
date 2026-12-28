@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,6 +40,9 @@ var itemLogLockRegistry sync.Map
 const (
 	itemLogLockWait = 3 * time.Second
 )
+
+// ErrItemLogBusy reports that the cross-process item-log lock is owned.
+var ErrItemLogBusy = errors.New("item log lock is busy")
 
 // EventWriter provides goroutine-safe append-only writes to per-item JSONL log files.
 type EventWriter struct {
@@ -157,6 +161,32 @@ func LockItemLog(ctx context.Context, logsDir, itemID string) (context.Context, 
 	return lockedCtx, func() { once.Do(mutex.Unlock) }
 }
 
+// TryLockItemLogProcess attempts to claim the in-process component of the
+// item-log lock without waiting. A context that already owns that component is
+// treated as reusable and returns acquired=true with a no-op release. This
+// probe lets fail-fast typed writers avoid blocking behind a same-process C
+// owner before they acquire the cross-process sidecar.
+func TryLockItemLogProcess(ctx context.Context, logsDir, itemID string) (context.Context, func(), bool) {
+	key := itemLogLockKey(logsDir, itemID)
+	if itemLogLockHeld(ctx, key) {
+		return ctx, func() {}, true
+	}
+	mutex := itemLogMutex(key)
+	if !mutex.TryLock() {
+		return ctx, nil, false
+	}
+	set := make(itemLogLockSet)
+	if existing, ok := ctx.Value(itemLogLockContextKey{}).(itemLogLockSet); ok {
+		for heldKey := range existing {
+			set[heldKey] = struct{}{}
+		}
+	}
+	set[key] = struct{}{}
+	lockedCtx := context.WithValue(ctx, itemLogLockContextKey{}, set)
+	var once sync.Once
+	return lockedCtx, func() { once.Do(mutex.Unlock) }, true
+}
+
 func itemLogLockHeld(ctx context.Context, key string) bool {
 	set, ok := ctx.Value(itemLogLockContextKey{}).(itemLogLockSet)
 	if !ok {
@@ -263,7 +293,7 @@ func acquireItemLogFileLock(ctx context.Context, locksRoot, itemID string) (func
 			}, nil
 		}
 		if !time.Now().Before(deadline) {
-			return nil, fmt.Errorf("item log lock %s is busy", lockPath)
+			return nil, fmt.Errorf("%w: %s", ErrItemLogBusy, lockPath)
 		}
 		select {
 		case <-ctx.Done():

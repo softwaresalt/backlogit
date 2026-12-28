@@ -31,7 +31,11 @@ or from older internal workspace layouts.
 Use --source with --adapter backlog-md for source imports. Use --dry-run and
 --validate before writing imported artifacts. Use --rollback only for internal
 layout migrations, not source imports. Use --workspace-dir to rename a legacy
-.backlogit workspace directory to the new .backlog default.`,
+.backlogit workspace directory to the new .backlog default.
+
+Live internal layout migrations and rollbacks require
+BACKLOGIT_ENABLE_LAYOUT_MIGRATION=1. Layout --dry-run previews remain available
+without the environment flag, while --rollback --dry-run is always refused.`,
 		Example: `  backlogit migrate --source .\.backlog --adapter backlog-md --dry-run
   backlogit migrate --source .\.backlog --adapter backlog-md --validate
   backlogit migrate --source .\.backlog --adapter backlog-md
@@ -72,6 +76,15 @@ layout migrations, not source imports. Use --workspace-dir to rename a legacy
 					return fmt.Errorf("--rollback cannot be combined with source-import flags")
 				}
 				return runSourceMigration(cmd, *cwd, source, adapter, dryRun, detect, validate, format)
+			}
+
+			if rollback && dryRun {
+				return fmt.Errorf("--rollback --dry-run is not supported; rollback is always a live file operation")
+			}
+			if !dryRun && os.Getenv("BACKLOGIT_ENABLE_LAYOUT_MIGRATION") != "1" {
+				return fmt.Errorf(
+					"live layout migration refused; set BACKLOGIT_ENABLE_LAYOUT_MIGRATION=1 to authorize",
+				)
 			}
 
 			ctx := context.Background()
@@ -140,7 +153,7 @@ layout migrations, not source imports. Use --workspace-dir to rename a legacy
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview changes without moving files")
-	cmd.Flags().BoolVar(&rollback, "rollback", false, "reverse a previous migration")
+	cmd.Flags().BoolVar(&rollback, "rollback", false, "reverse a previous layout migration (live operation only; requires BACKLOGIT_ENABLE_LAYOUT_MIGRATION=1)")
 	cmd.Flags().BoolVar(&workspaceDir, "workspace-dir", false, "rename a legacy .backlogit workspace directory to .backlog")
 	cmd.Flags().StringVar(&source, "source", "", "path to source workspace or file to import")
 	cmd.Flags().StringVar(&adapter, "adapter", "", "migration adapter to use (for example: backlog-md)")
@@ -168,7 +181,7 @@ func runSourceMigration(cmd *cobra.Command, cwd string, source string, adapter s
 		return nil
 	}
 
-	ws, err := core.NewWorkspace(ctx, cwd)
+	ws, err := core.NewWorkspace(ctx, cwd, core.WithWorkspaceAutoRecovery(false))
 	if err != nil {
 		return fmt.Errorf("open workspace: %w", err)
 	}
@@ -209,6 +222,17 @@ func runSourceMigration(cmd *cobra.Command, cwd string, source string, adapter s
 		}
 		return nil
 	}
+
+	lockedCtx, unlockLifecycle, err := core.LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return fmt.Errorf("migrate source: lock shipment lifecycle: %w", err)
+	}
+	defer func() {
+		if unlockErr := unlockLifecycle(); unlockErr != nil {
+			err = errors.Join(err, fmt.Errorf("migrate source: release shipment lifecycle lock: %w", unlockErr))
+		}
+	}()
+	ctx = lockedCtx
 
 	imported, err := importMigrationItems(ctx, ws, report.Items)
 	if err != nil {
@@ -309,8 +333,19 @@ func applyValidation(ws *core.Workspace, report *parser.MigrationReport) {
 	}
 }
 
-func importMigrationItems(ctx context.Context, ws *core.Workspace, items []parser.MigrationItem) (*migrationImportResult, error) {
-	result := &migrationImportResult{}
+func importMigrationItems(ctx context.Context, ws *core.Workspace, items []parser.MigrationItem) (result *migrationImportResult, retErr error) {
+	lockedCtx, unlockLifecycle, err := core.LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return nil, fmt.Errorf("import migration: lock shipment lifecycle: %w", err)
+	}
+	defer func() {
+		if unlockErr := unlockLifecycle(); unlockErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("import migration: release shipment lifecycle lock: %w", unlockErr))
+		}
+	}()
+	ctx = lockedCtx
+
+	result = &migrationImportResult{}
 	idMap, err := buildExistingImportIndex(ctx, ws)
 	if err != nil {
 		return nil, err

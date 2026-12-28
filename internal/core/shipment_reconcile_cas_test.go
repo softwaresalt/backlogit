@@ -152,7 +152,7 @@ func TestAddDependency_DoesNotClobberConcurrentArchivedStatusChange(t *testing.T
 	require.NoError(t, err)
 
 	fnErr := withConcurrentArchivedStatusMutation(t, shipment.ID, func() {
-		archiveArtifact(t, ws, shipment.ID, "shipped")
+		archiveArtifactWithoutLocks(t, ws, shipment.ID, "shipped")
 	}, func() error {
 		return AddDependency(ctx, ws, shipment.ID, other.ID, "blocks")
 	})

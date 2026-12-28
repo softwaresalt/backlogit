@@ -276,67 +276,80 @@ func reconcileShipmentLifecycleIntent(
 	} else {
 		switch journal.RecoveryPolicy {
 		case "rollback":
-			switch journal.Operation {
-			case "claim":
-				for _, related := range journal.Preimage.Related {
-					if err := persistArtifact(operationCtx, ws, cloneArtifact(related), true); err != nil {
-						return nil, fmt.Errorf("restore shipment %s related artifact %s preimage: %w",
-							journal.ShipmentID, related.ID, err)
-					}
-				}
+			if len(journal.Preimage.Files) > 0 {
+				ordered := make([]*models.Artifact, 0, len(journal.Preimage.Related)+len(journal.Preimage.Members)+1)
+				ordered = append(ordered, journal.Preimage.Related...)
 				for _, memberID := range memberIDs {
-					if err := persistArtifact(operationCtx, ws, cloneArtifact(preimageMembers[memberID]), true); err != nil {
-						return nil, fmt.Errorf("restore shipment %s member %s preimage: %w",
-							journal.ShipmentID, memberID, err)
+					ordered = append(ordered, preimageMembers[memberID])
+				}
+				ordered = append(ordered, journal.Preimage.Shipment)
+				if err := restoreArtifactPreimageFiles(governedCtx, ws, journal.Preimage.Files, ordered); err != nil {
+					return nil, fmt.Errorf("restore shipment %s rollback preimage files: %w",
+						journal.ShipmentID, err)
+				}
+			} else {
+				switch journal.Operation {
+				case "claim":
+					for _, related := range journal.Preimage.Related {
+						if err := persistArtifact(operationCtx, ws, cloneArtifact(related), true); err != nil {
+							return nil, fmt.Errorf("restore shipment %s related artifact %s preimage: %w",
+								journal.ShipmentID, related.ID, err)
+						}
 					}
-				}
-				if err := persistArtifact(governedCtx, ws, cloneArtifact(journal.Preimage.Shipment), true); err != nil {
-					return nil, fmt.Errorf("restore shipment %s preimage: %w", journal.ShipmentID, err)
-				}
-			case "unblock":
-				for _, memberID := range memberIDs {
-					if err := persistArtifact(operationCtx, ws, cloneArtifact(preimageMembers[memberID]), true); err != nil {
-						return nil, fmt.Errorf("restore shipment %s member %s preimage: %w",
-							journal.ShipmentID, memberID, err)
+					for _, memberID := range memberIDs {
+						if err := persistArtifact(operationCtx, ws, cloneArtifact(preimageMembers[memberID]), true); err != nil {
+							return nil, fmt.Errorf("restore shipment %s member %s preimage: %w",
+								journal.ShipmentID, memberID, err)
+						}
 					}
-				}
-				if err := persistArtifact(governedCtx, ws, cloneArtifact(journal.Preimage.Shipment), true); err != nil {
-					return nil, fmt.Errorf("restore shipment %s preimage: %w", journal.ShipmentID, err)
-				}
-			case "dispose":
-				// G-D: dispose recovery never writes. The CAS above proved the
-				// on-disk shipment is the queued preimage or the complete,
-				// validated disposition. A complete disposition is kept; the
-				// queued preimage needs no restore.
-				current, loadErr := findArtifact(ctx, ws, journal.ShipmentID)
-				if loadErr != nil {
-					return nil, fmt.Errorf("load shipment %s dispose recovery state: %w", journal.ShipmentID, loadErr)
-				}
-				if current.Status == models.StatusAbandoned &&
-					journal.Preimage.Shipment.Status != models.StatusAbandoned {
-					// A crash between the Markdown write and the index upsert
-					// leaves a stale queued cache row. Repair the index only
-					// (no Markdown, event, or journal rewrite); on failure the
-					// intent journal stays so a later pass retries.
-					indexed := cloneArtifact(current)
-					if err := mergeDBOnlyLinksIntoArtifact(ctx, ws, indexed); err != nil {
-						return nil, fmt.Errorf("preserve shipment %s database-only links: %w", journal.ShipmentID, err)
+					if err := persistArtifact(governedCtx, ws, cloneArtifact(journal.Preimage.Shipment), true); err != nil {
+						return nil, fmt.Errorf("restore shipment %s preimage: %w", journal.ShipmentID, err)
 					}
-					if err := bldb.UpsertItem(ctx, ws.DB, indexed); err != nil {
-						return nil, fmt.Errorf("repair shipment %s dispose index: %w", journal.ShipmentID, err)
+				case "unblock":
+					for _, memberID := range memberIDs {
+						if err := persistArtifact(operationCtx, ws, cloneArtifact(preimageMembers[memberID]), true); err != nil {
+							return nil, fmt.Errorf("restore shipment %s member %s preimage: %w",
+								journal.ShipmentID, memberID, err)
+						}
 					}
-					keepDisposition = true
-					journal.Phase = "committed"
-					result = current
-				}
-			default:
-				if err := persistArtifact(governedCtx, ws, cloneArtifact(journal.Preimage.Shipment), true); err != nil {
-					return nil, fmt.Errorf("restore shipment %s preimage: %w", journal.ShipmentID, err)
-				}
-				for _, memberID := range memberIDs {
-					if err := persistArtifact(operationCtx, ws, cloneArtifact(preimageMembers[memberID]), true); err != nil {
-						return nil, fmt.Errorf("restore shipment %s member %s preimage: %w",
-							journal.ShipmentID, memberID, err)
+					if err := persistArtifact(governedCtx, ws, cloneArtifact(journal.Preimage.Shipment), true); err != nil {
+						return nil, fmt.Errorf("restore shipment %s preimage: %w", journal.ShipmentID, err)
+					}
+				case "dispose":
+					// G-D: dispose recovery never writes. The CAS above proved the
+					// on-disk shipment is the queued preimage or the complete,
+					// validated disposition. A complete disposition is kept; the
+					// queued preimage needs no restore.
+					current, loadErr := findArtifact(ctx, ws, journal.ShipmentID)
+					if loadErr != nil {
+						return nil, fmt.Errorf("load shipment %s dispose recovery state: %w", journal.ShipmentID, loadErr)
+					}
+					if current.Status == models.StatusAbandoned &&
+						journal.Preimage.Shipment.Status != models.StatusAbandoned {
+						// A crash between the Markdown write and the index upsert
+						// leaves a stale queued cache row. Repair the index only
+						// (no Markdown, event, or journal rewrite); on failure the
+						// intent journal stays so a later pass retries.
+						indexed := cloneArtifact(current)
+						if err := mergeDBOnlyLinksIntoArtifact(ctx, ws, indexed); err != nil {
+							return nil, fmt.Errorf("preserve shipment %s database-only links: %w", journal.ShipmentID, err)
+						}
+						if err := bldb.UpsertItem(ctx, ws.DB, indexed); err != nil {
+							return nil, fmt.Errorf("repair shipment %s dispose index: %w", journal.ShipmentID, err)
+						}
+						keepDisposition = true
+						journal.Phase = "committed"
+						result = current
+					}
+				default:
+					if err := persistArtifact(governedCtx, ws, cloneArtifact(journal.Preimage.Shipment), true); err != nil {
+						return nil, fmt.Errorf("restore shipment %s preimage: %w", journal.ShipmentID, err)
+					}
+					for _, memberID := range memberIDs {
+						if err := persistArtifact(operationCtx, ws, cloneArtifact(preimageMembers[memberID]), true); err != nil {
+							return nil, fmt.Errorf("restore shipment %s member %s preimage: %w",
+								journal.ShipmentID, memberID, err)
+						}
 					}
 				}
 			}
@@ -932,6 +945,12 @@ func recoveryArtifactMatchesAny(
 		left.HierarchyPath = ""
 		right.Level = 0
 		right.HierarchyPath = ""
+		if left.ArtifactSchema == 0 {
+			left.ArtifactSchema = models.SupportedArtifactSchema
+		}
+		if right.ArtifactSchema == 0 {
+			right.ArtifactSchema = models.SupportedArtifactSchema
+		}
 		if candidate.ignoreUpdatedAt {
 			left.UpdatedAt = time.Time{}
 			right.UpdatedAt = time.Time{}
@@ -1287,6 +1306,14 @@ func NormalizeBlockedShipment(
 	snapshotRef string,
 	actor string,
 ) (*models.Artifact, error) {
+	shipment, err := findArtifact(ctx, ws, shipmentID)
+	if err != nil {
+		return nil, fmt.Errorf("load shipment %s for normalization preflight: %w", shipmentID, err)
+	}
+	preflightIDs := append([]string{shipmentID}, NormalizeShipmentItems(shipment)...)
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s normalization artifact schemas: %w", shipmentID, err)
+	}
 	return normalizeBlockedShipment(ctx, ws, shipmentID, snapshotRef, actor, true)
 }
 
@@ -1302,6 +1329,15 @@ func NormalizeBlockedShipmentForRecovery(
 	snapshotRef string,
 	actor string,
 ) (*models.Artifact, error) {
+	shipment, err := findArtifact(ctx, ws, shipmentID)
+	if err != nil {
+		return nil, fmt.Errorf("load shipment %s for recovery normalization preflight: %w", shipmentID, err)
+	}
+	preflightIDs := append([]string{shipmentID}, NormalizeShipmentItems(shipment)...)
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s recovery normalization artifact schemas: %w",
+			shipmentID, err)
+	}
 	return normalizeBlockedShipment(ctx, ws, shipmentID, snapshotRef, actor, false)
 }
 
@@ -1375,6 +1411,10 @@ func normalizeBlockedShipment(
 	if shipment.Status != models.StatusBlocked || !slices.Equal(NormalizeShipmentItems(shipment), memberIDs) {
 		return nil, fmt.Errorf("shipment %s changed while acquiring normalization locks: %w",
 			shipmentID, blerrors.ErrShipmentConflict)
+	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s normalization artifact schemas: %w",
+			shipmentID, err)
 	}
 	if err := refusePendingShipmentAggregateJournal(ws, shipmentID, memberIDs); err != nil {
 		return nil, err

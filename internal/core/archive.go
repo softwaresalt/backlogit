@@ -61,6 +61,9 @@ type archiveConfig struct {
 	// item's status read under the governed locks must equal it, otherwise the
 	// archive is refused with ErrShipmentConflict before any write.
 	expectedStatus *string
+	// preHookComplete is set only by aggregate callers that preflighted every
+	// target's veto hooks before the first archive mutation.
+	preHookComplete bool
 }
 
 type archiveShipmentMembershipLocksContextKey struct{}
@@ -109,6 +112,10 @@ func WithCascade(cascade bool) ArchiveOpt {
 // item after the set step released its lock is not archived over (172.003-T).
 func withExpectedStatus(status string) ArchiveOpt {
 	return func(c *archiveConfig) { c.expectedStatus = &status }
+}
+
+func withPreHookComplete() ArchiveOpt {
+	return func(c *archiveConfig) { c.preHookComplete = true }
 }
 
 // ArchiveItem moves an artifact from its active directory to the archive directory,
@@ -221,6 +228,9 @@ func ArchiveItem(ctx context.Context, database *sql.DB, ws *Workspace, itemID st
 		return nil, fmt.Errorf("archive %s: status changed concurrently (expected %q, found %q): %w",
 			itemID, *cfg.expectedStatus, oldStatus, blerrors.ErrShipmentConflict)
 	}
+	if err := stampArtifactSchema(fm); err != nil {
+		return nil, fmt.Errorf("archive %s: %w", itemID, err)
+	}
 	isTopLevel := cfg.topLevel == nil || *cfg.topLevel // default true
 
 	// path-keyed archive destination. Computed and checked here -- before the
@@ -265,7 +275,7 @@ func ArchiveItem(ctx context.Context, database *sql.DB, ws *Workspace, itemID st
 	}
 
 	// Fire pre-archive hooks.
-	if ws.HookRunner != nil {
+	if ws.HookRunner != nil && !cfg.preHookComplete {
 		hookCtx := hooks.HookContext{
 			ItemID:       itemID,
 			ArtifactType: fmArtifactType(fm),
@@ -423,7 +433,19 @@ func lockArchiveGovernance(
 	itemID string,
 	cascade bool,
 ) (context.Context, func() error, error) {
-	lockedCtx, globalUnlock, err := lockShipmentLifecycleGlobal(ctx, ws)
+	if err := requireItemLogLockOrder(ctx, ws, itemID); errors.Is(err, errItemLogLockUnderArtifactLocks) {
+		return ctx, nil, fmt.Errorf("lock item logs for archive %s: %w: %w", itemID, errArchiveScopeChanged, err)
+	}
+
+	// Archive owns the pending-recovery placement: acquire the raw global lock
+	// without the wrapper's automatic recovery barrier, validate the archive
+	// effective workspace requirement, then run recovery explicitly. Scope
+	// validation is repeated below after the artifact locks are held.
+	alreadyHeld, err := validateShipmentLifecycleGlobalReentry(ctx, ws, shipmentLifecycleLockCaller())
+	if err != nil {
+		return ctx, nil, fmt.Errorf("validate shipment lifecycle lock reentry for archive %s: %w", itemID, err)
+	}
+	lockedCtx, globalUnlock, err := lockShipmentLifecycleGlobalRaw(ctx, ws, shipmentLifecycleLockCaller())
 	if err != nil {
 		return ctx, nil, fmt.Errorf("lock shipment lifecycle: %w", err)
 	}
@@ -433,8 +455,26 @@ func lockArchiveGovernance(
 			_ = globalUnlock()
 		}
 	}()
-	if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
-		return ctx, nil, fmt.Errorf("recover pending shipment operations before archive %s: %w", itemID, err)
+	if !alreadyHeld {
+		if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+			return ctx, nil, err
+		}
+	}
+
+	preflightScopeIDs := []string{itemID}
+	if cascade {
+		preflightScopeIDs = append(preflightScopeIDs,
+			collectDescendants(lockedCtx, database, itemID, make(map[string]bool), 0, maxCascadeDepth(ws))...)
+	}
+	preflightScopeIDs = uniqueNonEmptyStrings(preflightScopeIDs)
+	if err := validateArchiveArtifactSchemaScope(lockedCtx, ws, preflightScopeIDs); err != nil {
+		return ctx, nil, err
+	}
+
+	if !alreadyHeld {
+		if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
+			return ctx, nil, fmt.Errorf("recover pending shipment operations before archive %s: %w", itemID, err)
+		}
 	}
 
 	scopeIDs := []string{itemID}
@@ -499,6 +539,10 @@ func lockArchiveGovernance(
 		_ = artifactUnlock()
 		return ctx, nil, err
 	}
+	if err := validateArchiveArtifactSchemaScope(lockedCtx, ws, scopeIDs); err != nil {
+		_ = artifactUnlock()
+		return ctx, nil, err
+	}
 
 	releaseGlobal = false
 	releaseMembership = false
@@ -509,6 +553,51 @@ func lockArchiveGovernance(
 		itemLogUnlock()
 		return errors.Join(artifactErr, membershipUnlock(), globalUnlock())
 	}, nil
+}
+
+func validateArchiveArtifactSchemaScope(ctx context.Context, ws *Workspace, scopeIDs []string) error {
+	if err := preflightArtifactSchemaScope(ctx, ws, scopeIDs); err != nil {
+		return err
+	}
+	archiveDir := filepath.Join(workspaceStorageRoot(ws), "archive")
+	for _, itemID := range uniqueNonEmptyStrings(scopeIDs) {
+		sourcePath, err := FindArtifactPath(ctx, ws, itemID)
+		if err != nil {
+			return fmt.Errorf("resolve archive schema destination for %s: %w", itemID, err)
+		}
+		destination := filepath.Join(archiveDir, filepath.Base(sourcePath))
+		if filepath.Clean(destination) == filepath.Clean(sourcePath) {
+			continue
+		}
+		if _, err := os.Stat(destination); err == nil {
+			if err := preflightArtifactSchemaPath(destination); err != nil {
+				return fmt.Errorf("preflight archive destination for %s: %w", itemID, err)
+			}
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("inspect archive destination for %s: %w", itemID, err)
+		}
+	}
+	return nil
+}
+
+func validateArtifactSchemaStamp(frontmatter map[string]any) error {
+	replacement := make(map[string]any, len(frontmatter)+1)
+	for key, value := range frontmatter {
+		replacement[key] = value
+	}
+	replacement["artifact_schema"] = models.SupportedArtifactSchema
+	if err := models.ValidateArtifactSchemaRewrite(frontmatter, replacement); err != nil {
+		return fmt.Errorf("refuse artifact rewrite: %w", err)
+	}
+	return nil
+}
+
+func stampArtifactSchema(frontmatter map[string]any) error {
+	if err := validateArtifactSchemaStamp(frontmatter); err != nil {
+		return err
+	}
+	frontmatter["artifact_schema"] = models.SupportedArtifactSchema
+	return nil
 }
 
 // archiveCommitState is the archive provenance a committed ArchiveItem stamped
@@ -1270,6 +1359,9 @@ func unarchiveItem(ctx context.Context, database *sql.DB, ws *Workspace, itemID 
 				itemID, currentStatus, currentArchivedStatus, *expectedArchivedStatus, blerrors.ErrShipmentConflict)
 		}
 	}
+	if err := stampArtifactSchema(fm); err != nil {
+		return fmt.Errorf("unarchive item %s: %w", itemID, err)
+	}
 
 	originalPath, _ := fm["archived_from"].(string)
 	if originalPath == "" {
@@ -1520,38 +1612,542 @@ func resolveWorkspacePath(rootPath string, trackedPath string) string {
 	return filepath.Join(rootPath, filepath.FromSlash(trackedPath))
 }
 
+type autoArchiveTarget struct {
+	id     string
+	status string
+}
+
+type autoArchiveSnapshot struct {
+	target            autoArchiveTarget
+	originalPath      string
+	archivePath       string
+	raw               []byte
+	originalRawMode   fs.FileMode
+	archiveRaw        []byte
+	archiveRawMode    fs.FileMode
+	archiveRawPresent bool
+	logPath           string
+	logRaw            []byte
+	logPresent        bool
+}
+
 // AutoArchive scans for items in terminal statuses past the retention window and
 // archives them according to the policy.
 func AutoArchive(ctx context.Context, database *sql.DB, ws *Workspace, policy *ArchivePolicy) (int, error) {
+	if policy == nil {
+		return 0, fmt.Errorf("auto-archive policy is required: %w", blerrors.ErrValidation)
+	}
 	if len(policy.TerminalStatuses) == 0 {
 		return 0, nil
 	}
 
 	threshold := time.Now().AddDate(0, 0, -policy.RetentionDays)
-	items, err := db.QueryItems(ctx, database, db.QueryFilters{IncludeArchived: true})
+	terminalSet := make(map[string]struct{}, len(policy.TerminalStatuses))
+	for _, status := range policy.TerminalStatuses {
+		terminalSet[status] = struct{}{}
+	}
+	eligible, err := queryAutoArchiveTargets(ctx, database, terminalSet, threshold)
 	if err != nil {
 		return 0, fmt.Errorf("query items: %w", err)
 	}
-
-	terminalSet := make(map[string]bool, len(policy.TerminalStatuses))
-	for _, s := range policy.TerminalStatuses {
-		terminalSet[s] = true
+	if len(eligible) == 0 {
+		return 0, nil
 	}
 
+	bufferedCtx := hooks.WithBufferedPostHooks(ctx)
+	lockedCtx, targets, snapshots, release, err := lockAutoArchiveSet(
+		bufferedCtx,
+		database,
+		ws,
+		terminalSet,
+		threshold,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("lock auto-archive set: %w", err)
+	}
+	stashQueue := &archiveStashQueue{}
+	lockedCtx = withArchiveStashQueue(lockedCtx, stashQueue)
+
 	count := 0
-	for _, item := range items {
-		if !terminalSet[string(item.Status)] {
-			continue
-		}
-		if item.UpdatedAt.After(threshold) {
-			continue
-		}
-		if _, archiveErr := ArchiveItem(ctx, database, ws, item.ID); archiveErr != nil {
-			continue
+	var archiveErr error
+	for _, target := range targets {
+		if _, err := ArchiveItem(
+			lockedCtx,
+			database,
+			ws,
+			target.id,
+			withExpectedStatus(target.status),
+			withPreHookComplete(),
+		); err != nil {
+			archiveErr = fmt.Errorf("archive eligible item %s: %w", target.id, err)
+			break
 		}
 		count++
 	}
+	var rollbackErr error
+	if archiveErr != nil {
+		attempted := min(count+1, len(snapshots))
+		rollbackErr = rollbackAutoArchiveSet(lockedCtx, database, ws, snapshots[:attempted])
+	}
+	unlockErr := release()
+	if archiveErr != nil {
+		hooks.DiscardBufferedPostHooks(bufferedCtx)
+		return 0, fmt.Errorf(
+			"auto-archive eligible set: %w",
+			errors.Join(archiveErr, rollbackErr, unlockErr),
+		)
+	}
+	if unlockErr != nil {
+		hooks.DiscardBufferedPostHooks(bufferedCtx)
+		return count, fmt.Errorf("auto-archive eligible set: release aggregate locks: %w", unlockErr)
+	}
+	hooks.FlushBufferedPostHooks(bufferedCtx, ws.HookRunner)
+	stashQueue.run(ctx, ws)
 	return count, nil
+}
+
+func queryAutoArchiveTargets(
+	ctx context.Context,
+	database *sql.DB,
+	terminalSet map[string]struct{},
+	threshold time.Time,
+) ([]autoArchiveTarget, error) {
+	items, err := db.QueryItems(ctx, database, db.QueryFilters{IncludeArchived: true})
+	if err != nil {
+		return nil, fmt.Errorf("query items: %w", err)
+	}
+	targets := make([]autoArchiveTarget, 0, len(items))
+	for _, item := range items {
+		status := string(item.Status)
+		if _, eligible := terminalSet[status]; !eligible || item.UpdatedAt.After(threshold) {
+			continue
+		}
+		targets = append(targets, autoArchiveTarget{id: item.ID, status: status})
+	}
+	sort.Slice(targets, func(i, j int) bool {
+		return targets[i].id < targets[j].id
+	})
+	return targets, nil
+}
+
+func lockAutoArchiveSet(
+	ctx context.Context,
+	database *sql.DB,
+	ws *Workspace,
+	terminalSet map[string]struct{},
+	threshold time.Time,
+) (context.Context, []autoArchiveTarget, []autoArchiveSnapshot, func() error, error) {
+	alreadyHeld, err := validateShipmentLifecycleGlobalReentry(ctx, ws, shipmentLifecycleLockCaller())
+	if err != nil {
+		return ctx, nil, nil, nil, fmt.Errorf("validate shipment lifecycle lock reentry for auto-archive: %w", err)
+	}
+	lockedCtx, globalUnlock, err := lockShipmentLifecycleGlobalRaw(ctx, ws, shipmentLifecycleLockCaller())
+	if err != nil {
+		return ctx, nil, nil, nil, fmt.Errorf("lock lifecycle global: %w", err)
+	}
+	releaseGlobal := true
+	defer func() {
+		if releaseGlobal {
+			_ = globalUnlock()
+		}
+	}()
+	if !alreadyHeld {
+		if err := gateArtifactMutationWorkspaceRequirement(ws); err != nil {
+			return ctx, nil, nil, nil, err
+		}
+	}
+
+	if !alreadyHeld {
+		if err := recoverPendingShipmentOperations(lockedCtx, ws); err != nil {
+			return ctx, nil, nil, nil, fmt.Errorf("recover pending shipment operations: %w", err)
+		}
+	}
+
+	targets, err := queryAutoArchiveTargets(lockedCtx, database, terminalSet, threshold)
+	if err != nil {
+		return ctx, nil, nil, nil, fmt.Errorf("recheck eligible set: %w", err)
+	}
+	if len(targets) == 0 {
+		releaseGlobal = false
+		return lockedCtx, nil, nil, globalUnlock, nil
+	}
+
+	scopeIDs := make([]string, 0, len(targets))
+	for _, target := range targets {
+		scopeIDs = append(scopeIDs, target.id)
+	}
+	shipmentIDs, err := archiveRelatedShipmentIDs(ws, scopeIDs)
+	if err != nil {
+		return ctx, nil, nil, nil, err
+	}
+	lockedCtx, membershipUnlock, err := lockArchiveShipmentMemberships(lockedCtx, ws, shipmentIDs)
+	if err != nil {
+		return ctx, nil, nil, nil, err
+	}
+	releaseMembership := true
+	defer func() {
+		if releaseMembership {
+			_ = membershipUnlock()
+		}
+	}()
+
+	artifactIDs, err := archiveGovernedArtifactIDs(lockedCtx, ws, scopeIDs, shipmentIDs)
+	if err != nil {
+		return ctx, nil, nil, nil, err
+	}
+	lockedCtx, itemLogUnlock, err := lockItemLogsSorted(lockedCtx, ws, scopeIDs)
+	if err != nil {
+		return ctx, nil, nil, nil, fmt.Errorf("lock aggregate auto-archive item logs: %w", err)
+	}
+	releaseItemLogs := true
+	defer func() {
+		if releaseItemLogs {
+			itemLogUnlock()
+		}
+	}()
+	lockedCtx, artifactUnlock, err := lockArtifactMutations(lockedCtx, ws, artifactIDs)
+	if err != nil {
+		return ctx, nil, nil, nil, fmt.Errorf("lock aggregate auto-archive artifacts: %w", err)
+	}
+	releaseArtifacts := true
+	defer func() {
+		if releaseArtifacts {
+			_ = artifactUnlock()
+		}
+	}()
+
+	if err := recheckAutoArchiveTargets(lockedCtx, database, ws, targets, terminalSet, threshold); err != nil {
+		return ctx, nil, nil, nil, err
+	}
+	if err := guardArchiveShipmentGovernance(lockedCtx, ws, scopeIDs, shipmentIDs); err != nil {
+		return ctx, nil, nil, nil, err
+	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, scopeIDs); err != nil {
+		return ctx, nil, nil, nil, fmt.Errorf("preflight auto-archive artifact schemas under aggregate locks: %w", err)
+	}
+	snapshots, err := preflightAutoArchiveTargets(lockedCtx, ws, targets)
+	if err != nil {
+		return ctx, nil, nil, nil, fmt.Errorf("preflight auto-archive aggregate: %w", err)
+	}
+
+	releaseGlobal = false
+	releaseMembership = false
+	releaseItemLogs = false
+	releaseArtifacts = false
+	return lockedCtx, targets, snapshots, func() error {
+		artifactErr := artifactUnlock()
+		itemLogUnlock()
+		return errors.Join(artifactErr, membershipUnlock(), globalUnlock())
+	}, nil
+}
+
+func preflightAutoArchiveTargets(
+	ctx context.Context,
+	ws *Workspace,
+	targets []autoArchiveTarget,
+) ([]autoArchiveSnapshot, error) {
+	snapshots := make([]autoArchiveSnapshot, 0, len(targets))
+	backlogDir := workspaceStorageRoot(ws)
+	archiveDir := filepath.Join(backlogDir, "archive")
+
+	for _, target := range targets {
+		if err := archiveShippedEventPreflight(ctx, ws, target.id); err != nil {
+			return nil, fmt.Errorf("preflight shipped event for %s: %w", target.id, err)
+		}
+
+		currentPath, err := FindArtifactPath(ctx, ws, target.id)
+		if err != nil {
+			return nil, fmt.Errorf("find auto-archive target %s: %w", target.id, err)
+		}
+		if filepath.Clean(filepath.Dir(currentPath)) == filepath.Clean(archiveDir) {
+			queuePath, findErr := findArtifactInDir(
+				filepath.Join(backlogDir, queueRootDir(ws)),
+				target.id,
+			)
+			if findErr != nil {
+				return nil, fmt.Errorf("find queue copy for auto-archive target %s: %w", target.id, findErr)
+			}
+			if queuePath != "" {
+				currentPath = queuePath
+			}
+		}
+
+		raw, err := os.ReadFile(currentPath)
+		if err != nil {
+			return nil, fmt.Errorf("read auto-archive target %s: %w", target.id, err)
+		}
+		info, err := os.Stat(currentPath)
+		if err != nil {
+			return nil, fmt.Errorf("stat auto-archive target %s: %w", target.id, err)
+		}
+		fm, _, err := models.ParseFrontmatter(string(raw))
+		if err != nil {
+			return nil, fmt.Errorf("parse auto-archive target %s: %w", target.id, err)
+		}
+		if status, _ := fm["status"].(string); status != target.status {
+			return nil, fmt.Errorf(
+				"auto-archive target %s changed before mutation (expected %q, found %q): %w",
+				target.id,
+				target.status,
+				status,
+				blerrors.ErrShipmentConflict,
+			)
+		}
+		archivePath := filepath.Join(archiveDir, filepath.Base(currentPath))
+		if err := preflightAutoArchiveDestination(currentPath, archivePath, fm); err != nil {
+			return nil, fmt.Errorf("preflight auto-archive destination for %s: %w", target.id, err)
+		}
+		archiveRaw := []byte(nil)
+		archiveRawMode := fs.FileMode(0)
+		archiveRawPresent := false
+		if filepath.Clean(currentPath) != filepath.Clean(archivePath) {
+			var archiveReadErr error
+			archiveRaw, archiveReadErr = os.ReadFile(archivePath)
+			switch {
+			case archiveReadErr == nil:
+				archiveInfo, statErr := os.Stat(archivePath)
+				if statErr != nil {
+					return nil, fmt.Errorf("stat auto-archive destination for %s: %w", target.id, statErr)
+				}
+				archiveRaw = append([]byte(nil), archiveRaw...)
+				archiveRawMode = archiveInfo.Mode().Perm()
+				archiveRawPresent = true
+			case os.IsNotExist(archiveReadErr):
+				archiveRaw = nil
+			default:
+				return nil, fmt.Errorf("read auto-archive destination for %s: %w", target.id, archiveReadErr)
+			}
+		}
+
+		logPath := filepath.Join(WorkspaceLogsRoot(ws.RootPath), target.id+".jsonl")
+		logRaw, logErr := os.ReadFile(logPath)
+		logPresent := logErr == nil
+		if logErr != nil && !os.IsNotExist(logErr) {
+			return nil, fmt.Errorf("read auto-archive target log %s: %w", target.id, logErr)
+		}
+		snapshots = append(snapshots, autoArchiveSnapshot{
+			target:            target,
+			originalPath:      currentPath,
+			archivePath:       archivePath,
+			raw:               append([]byte(nil), raw...),
+			originalRawMode:   info.Mode().Perm(),
+			archiveRaw:        archiveRaw,
+			archiveRawMode:    archiveRawMode,
+			archiveRawPresent: archiveRawPresent,
+			logPath:           logPath,
+			logRaw:            append([]byte(nil), logRaw...),
+			logPresent:        logPresent,
+		})
+
+		if ws.HookRunner != nil {
+			hookCtx := hooks.HookContext{
+				ItemID:       target.id,
+				ArtifactType: fmArtifactType(fm),
+				OldValues:    map[string]any{"status": target.status},
+				NewValues:    map[string]any{"status": string(models.StatusArchived), "archived": true},
+				Actor:        "backlogit",
+				Workspace:    ws.RootPath,
+				TopLevel:     true,
+			}
+			if err := ws.HookRunner.FirePre(ctx, hooks.HookArchiveItem, hookCtx); err != nil {
+				return nil, fmt.Errorf("pre-archive hook for %s: %w", target.id, err)
+			}
+		}
+	}
+	return snapshots, nil
+}
+
+func preflightAutoArchiveDestination(currentPath, archivePath string, fm map[string]any) error {
+	if filepath.Clean(archivePath) == filepath.Clean(currentPath) {
+		return nil
+	}
+	if _, err := os.Stat(archivePath); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat destination %q: %w", archivePath, err)
+	}
+	occupant, _, err := parseFile(archivePath)
+	if err != nil {
+		return fmt.Errorf(
+			"destination %q is occupied by an unparseable file (%v): %w",
+			archivePath,
+			err,
+			blerrors.ErrArchiveDestinationOccupied,
+		)
+	}
+	sourceID, _ := fm["id"].(string)
+	sourceTitle, _ := fm["title"].(string)
+	if occupant.ID != sourceID || occupant.Title != sourceTitle {
+		return fmt.Errorf(
+			"destination %q is occupied by a distinct item: %w",
+			archivePath,
+			blerrors.ErrArchiveDestinationOccupied,
+		)
+	}
+	return nil
+}
+
+func rollbackAutoArchiveSet(
+	ctx context.Context,
+	database *sql.DB,
+	ws *Workspace,
+	completed []autoArchiveSnapshot,
+) error {
+	var rollbackErrs []error
+	for index := len(completed) - 1; index >= 0; index-- {
+		if err := rollbackAutoArchiveTarget(ctx, database, ws, completed[index]); err != nil {
+			rollbackErrs = append(
+				rollbackErrs,
+				fmt.Errorf("rollback auto-archive target %s: %w", completed[index].target.id, err),
+			)
+		}
+	}
+	return errors.Join(rollbackErrs...)
+}
+
+func rollbackAutoArchiveTarget(
+	ctx context.Context,
+	database *sql.DB,
+	ws *Workspace,
+	snapshot autoArchiveSnapshot,
+) error {
+	samePath := filepath.Clean(snapshot.originalPath) == filepath.Clean(snapshot.archivePath)
+	var rollbackErrs []error
+	if !samePath && !snapshot.archiveRawPresent {
+		movePlan, err := planArtifactMove(
+			ctx,
+			ws.RootPath,
+			snapshot.archivePath,
+			snapshot.originalPath,
+		)
+		if err != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("plan restore move: %w", err))
+		} else if movePlan.kind == artifactMoveGit {
+			if err := performArtifactMove(ctx, movePlan, "auto-archive rollback"); err != nil {
+				rollbackErrs = append(rollbackErrs, fmt.Errorf("restore git move: %w", err))
+			}
+		}
+	}
+	if err := mkdirAllDurable(
+		filepath.Dir(snapshot.originalPath),
+		WorkspaceDurableWrites(ws),
+	); err != nil {
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("create original directory: %w", err))
+	}
+	if err := replaceFileWithOptions(ws, snapshot.originalPath, snapshot.raw); err != nil {
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore original raw state: %w", err))
+	} else if err := os.Chmod(snapshot.originalPath, snapshot.originalRawMode); err != nil {
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore original mode: %w", err))
+	}
+	if !samePath {
+		switch {
+		case snapshot.archiveRawPresent:
+			if err := replaceFileWithOptions(ws, snapshot.archivePath, snapshot.archiveRaw); err != nil {
+				rollbackErrs = append(
+					rollbackErrs,
+					fmt.Errorf("restore pre-existing archive destination: %w", err),
+				)
+			} else if err := os.Chmod(snapshot.archivePath, snapshot.archiveRawMode); err != nil {
+				rollbackErrs = append(
+					rollbackErrs,
+					fmt.Errorf("restore pre-existing archive destination mode: %w", err),
+				)
+			}
+		default:
+			if err := os.Remove(snapshot.archivePath); err != nil && !os.IsNotExist(err) {
+				rollbackErrs = append(
+					rollbackErrs,
+					fmt.Errorf("restore archive-destination absence: %w", err),
+				)
+			}
+		}
+	}
+	if _, err := database.ExecContext(
+		ctx,
+		"UPDATE items SET status = ? WHERE id = ?",
+		snapshot.target.status,
+		snapshot.target.id,
+	); err != nil {
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore indexed status: %w", err))
+	}
+	logRestored := false
+	if snapshot.logPresent {
+		if err := mkdirAllDurable(
+			filepath.Dir(snapshot.logPath),
+			WorkspaceDurableWrites(ws),
+		); err != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("create log directory: %w", err))
+		} else if err := replaceFileWithOptions(ws, snapshot.logPath, snapshot.logRaw); err != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("restore original item log: %w", err))
+		} else {
+			logRestored = true
+		}
+	} else if err := os.Remove(snapshot.logPath); err != nil && !os.IsNotExist(err) {
+		rollbackErrs = append(rollbackErrs, fmt.Errorf("restore item-log absence: %w", err))
+	} else {
+		logRestored = true
+	}
+	if logRestored {
+		if err := db.ReindexItemLog(
+			ctx,
+			database,
+			WorkspaceLocksRoot(ws.RootPath),
+			WorkspaceLogsRoot(ws.RootPath),
+			snapshot.target.id,
+		); err != nil {
+			rollbackErrs = append(rollbackErrs, fmt.Errorf("reindex restored item log: %w", err))
+		}
+	}
+	return errors.Join(rollbackErrs...)
+}
+
+func recheckAutoArchiveTargets(
+	ctx context.Context,
+	database *sql.DB,
+	ws *Workspace,
+	targets []autoArchiveTarget,
+	terminalSet map[string]struct{},
+	threshold time.Time,
+) error {
+	currentTargets, err := queryAutoArchiveTargets(ctx, database, terminalSet, threshold)
+	if err != nil {
+		return fmt.Errorf("requery auto-archive targets under aggregate locks: %w", err)
+	}
+	if len(currentTargets) != len(targets) {
+		return fmt.Errorf(
+			"auto-archive eligible set changed under aggregate locks (expected %d targets, found %d): %w",
+			len(targets),
+			len(currentTargets),
+			blerrors.ErrShipmentConflict,
+		)
+	}
+	for _, target := range targets {
+		artifact, err := findArtifact(ctx, ws, target.id)
+		if err != nil {
+			return fmt.Errorf("reload auto-archive target %s under aggregate locks: %w", target.id, err)
+		}
+		status := string(artifact.Status)
+		if status != target.status {
+			return fmt.Errorf(
+				"auto-archive target %s changed before mutation (expected %q, found %q): %w",
+				target.id,
+				target.status,
+				status,
+				blerrors.ErrShipmentConflict,
+			)
+		}
+	}
+	for index := range targets {
+		if currentTargets[index] != targets[index] {
+			return fmt.Errorf(
+				"auto-archive eligible set changed under aggregate locks at index %d: %w",
+				index,
+				blerrors.ErrShipmentConflict,
+			)
+		}
+	}
+	return nil
 }
 
 // archiveShippedEventPreflight is the 144-F guard 2 pre-cascade check.
@@ -1640,6 +2236,50 @@ func lockItemLogsSorted(ctx context.Context, ws *Workspace, itemIDs []string) (c
 	}
 	var once sync.Once
 	return lockedCtx, func() { once.Do(release) }, nil
+}
+
+// lockTypedWriterItemLog acquires the single item-log lock (C) for a typed
+// fail-fast writer. Unlike generic lifecycle lock acquisition, it probes the
+// same-process C mutex with TryLock first: a live in-process owner therefore
+// preserves ErrTaskBusy without blocking on the events mutex. The subsequent
+// cross-process sidecar acquisition retains the existing bounded,
+// cancellation-aware wait.
+func lockTypedWriterItemLog(ctx context.Context, ws *Workspace, itemID string) (context.Context, func(), error) {
+	if err := requireItemLogLockOrder(ctx, ws, itemID); err != nil {
+		return ctx, nil, err
+	}
+	logsDir := WorkspaceLogsRoot(ws.RootPath)
+	processCtx, processUnlock, acquired := events.TryLockItemLogProcess(ctx, logsDir, itemID)
+	if !acquired {
+		return ctx, nil, ErrTaskBusy
+	}
+	if !events.ItemLogCrossProcessLockHeld(ctx, logsDir, itemID) {
+		if err := ctx.Err(); err != nil {
+			processUnlock()
+			return ctx, nil, fmt.Errorf("lock item log %s: %w", itemID, err)
+		}
+	}
+
+	lockedCtx, fileUnlock, err := events.LockItemLogCrossProcess(
+		processCtx,
+		WorkspaceLocksRoot(ws.RootPath),
+		logsDir,
+		itemID,
+	)
+	if err != nil {
+		processUnlock()
+		if errors.Is(err, events.ErrItemLogBusy) {
+			return ctx, nil, ErrTaskBusy
+		}
+		return ctx, nil, fmt.Errorf("lock item log %s: %w", itemID, err)
+	}
+	var once sync.Once
+	return lockedCtx, func() {
+		once.Do(func() {
+			fileUnlock()
+			processUnlock()
+		})
+	}, nil
 }
 
 // requireItemLogLockOrder fails closed when a caller would acquire the

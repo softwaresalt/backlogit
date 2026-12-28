@@ -108,10 +108,16 @@ var sizeSeamWriteFailureHook func() error
 // row, so a partial stub would null non-size columns and re-open markdown<->DB
 // drift).
 func SetArtifactSizeWithProvenance(ctx context.Context, ws *Workspace, id string, m SizeMutation) (*models.Artifact, error) {
+	lockedCtx, itemLogUnlock, err := lockTypedWriterItemLog(ctx, ws, id)
+	if err != nil {
+		return nil, fmt.Errorf("lock task %s item log: %w", id, err)
+	}
+	defer itemLogUnlock()
+
 	// Acquire the shared stable artifact lock before any read/write. Non-blocking:
 	// a concurrent holder yields ErrTaskBusy so gate consumers get deterministic
 	// contention, and shipment operations coordinate with this writer.
-	unlock, err := lockArtifactMutation(ctx, ws, id)
+	unlock, err := lockArtifactMutation(lockedCtx, ws, id)
 	if err != nil {
 		if errors.Is(err, ErrTaskBusy) {
 			return nil, err
@@ -119,6 +125,7 @@ func SetArtifactSizeWithProvenance(ctx context.Context, ws *Workspace, id string
 		return nil, fmt.Errorf("lock task %s: %w", id, err)
 	}
 	defer func() { _ = unlock() }()
+	ctx = lockedCtx
 
 	path, err := FindArtifactPath(ctx, ws, id)
 	if err != nil {
@@ -146,6 +153,9 @@ func SetArtifactSizeWithProvenance(ctx context.Context, ws *Workspace, id string
 	}
 	if !mdDoc.HasFrontmatter {
 		return nil, fmt.Errorf("artifact %s has no frontmatter", id)
+	}
+	if err := stampArtifactSchema(mdDoc.Frontmatter); err != nil {
+		return nil, fmt.Errorf("validate artifact schema for %s: %w", id, err)
 	}
 
 	artifactType, _ := mdDoc.Frontmatter["artifact_type"].(string)

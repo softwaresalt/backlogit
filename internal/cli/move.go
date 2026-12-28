@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 
 	"github.com/softwaresalt/backlogit/internal/core"
 	"github.com/softwaresalt/backlogit/internal/db"
 	corerrors "github.com/softwaresalt/backlogit/internal/errors"
+	"github.com/softwaresalt/backlogit/internal/models"
 )
 
 // newMoveCommand creates the `backlogit move` command.
@@ -53,7 +55,7 @@ autoharness gate check. On a gate refusal this command exits 6 (blocked),
 
 			id := args[0]
 			ctx := context.Background()
-			ws, err := core.NewWorkspace(ctx, *cwd)
+			ws, err := core.NewWorkspace(ctx, *cwd, core.WithWorkspaceAutoRecovery(false))
 			if err != nil {
 				return fmt.Errorf("open workspace: %w", err)
 			}
@@ -63,9 +65,37 @@ autoharness gate check. On a gate refusal this command exits 6 (blocked),
 				}
 			}()
 
-			artifact, outcome, err := core.UpdateArtifactWithGate(ctx, ws, id, map[string]any{"status": status}, opts)
+			lockedCtx, unlockLifecycle, err := core.LockArtifactMutationLifecycle(ctx, ws)
+			if err != nil {
+				return fmt.Errorf("move artifact: lock shipment lifecycle: %w", err)
+			}
+			defer func() {
+				if unlockErr := unlockLifecycle(); unlockErr != nil {
+					err = errors.Join(err, fmt.Errorf("move artifact: release shipment lifecycle lock: %w", unlockErr))
+				}
+			}()
+			ctx = lockedCtx
+
+			_, outcome, err := core.UpdateArtifactWithGate(ctx, ws, id, map[string]any{"status": status}, opts)
 			if err != nil {
 				return moveGateError(cmd, id, err, jsonOut)
+			}
+
+			artifactPath, err := core.FindArtifactPath(ctx, ws, id)
+			if err != nil {
+				return fmt.Errorf("relocate artifact: reload path: %w", err)
+			}
+			raw, err := os.ReadFile(artifactPath)
+			if err != nil {
+				return fmt.Errorf("relocate artifact: reload file: %w", err)
+			}
+			frontmatter, body, err := models.ParseFrontmatter(string(raw))
+			if err != nil {
+				return fmt.Errorf("relocate artifact: parse reloaded artifact: %w", err)
+			}
+			artifact, err := models.ArtifactFromFrontmatter(frontmatter, body)
+			if err != nil {
+				return fmt.Errorf("relocate artifact: decode reloaded artifact: %w", err)
 			}
 
 			// Relocate to the directory mapped by the ACTUAL resulting status. On

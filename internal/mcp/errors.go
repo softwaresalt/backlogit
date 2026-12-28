@@ -10,6 +10,8 @@ import (
 
 	"github.com/softwaresalt/backlogit/internal/core"
 	corerrors "github.com/softwaresalt/backlogit/internal/errors"
+	"github.com/softwaresalt/backlogit/internal/models"
+	"github.com/softwaresalt/backlogit/internal/version"
 )
 
 type errorResponse struct {
@@ -24,6 +26,16 @@ type workspaceRootAmbiguousResponse struct {
 	SupportedResolutions []string `json:"supported_resolutions"`
 	Override             string   `json:"override"`
 	Retryable            bool     `json:"retryable"`
+}
+
+type workspaceSchemaUnsupportedResponse struct {
+	Error       string `json:"error"`
+	Code        string `json:"code"`
+	Message     string `json:"message"`
+	Required    int    `json:"required"`
+	Supported   int    `json:"supported"`
+	ToolVersion string `json:"tool_version"`
+	NextStep    string `json:"next_step"`
 }
 
 // checkpointUnknownFieldsResponse is the structured MCP error shape for a
@@ -136,6 +148,34 @@ func WorkspaceRootAmbiguous(roots []string) *mcplib.CallToolResult {
 	return mcplib.NewToolResultError(string(data))
 }
 
+// WorkspaceSchemaUnsupported returns an MCP error when the workspace requires
+// an artifact schema newer than this binary can open.
+func WorkspaceSchemaUnsupported(schema int) *mcplib.CallToolResult {
+	resp := workspaceSchemaUnsupportedResponse{
+		Error:       "workspace_schema_unsupported",
+		Code:        "workspace_schema_unsupported",
+		Message:     fmt.Sprintf("Workspace artifact schema %d is newer than this backlogit binary supports.", schema),
+		Required:    schema,
+		Supported:   models.SupportedArtifactSchema,
+		ToolVersion: version.Resolve(),
+		NextStep:    "Upgrade backlogit to a version that supports the required workspace schema, or run schema diagnostics before retrying.",
+	}
+	data, err := json.Marshal(resp)
+	if err != nil {
+		return InternalError(fmt.Sprintf("marshal workspace schema unsupported response: %v", err))
+	}
+	return mcplib.NewToolResultError(string(data))
+}
+
+// WorkspaceSchemaInvalid returns an MCP error when the workspace requirement
+// record is malformed or cannot be read safely.
+func WorkspaceSchemaInvalid(err error) *mcplib.CallToolResult {
+	return makeErrorResult(
+		"workspace_schema_invalid",
+		corerrors.BoundDiagnostic(fmt.Sprintf("Workspace artifact schema requirement is invalid: %v", err)),
+	)
+}
+
 // ValidationFailed returns an MCP error for parameter validation failures.
 func ValidationFailed(detail string) *mcplib.CallToolResult {
 	return makeErrorResult("validation_failed", detail)
@@ -221,6 +261,12 @@ func domainError(op string, err error) *mcplib.CallToolResult {
 		return mutationPartialError(op, partialErr)
 	}
 	switch {
+	case errors.Is(err, corerrors.ErrArtifactSchemaUnsupported):
+		return makeErrorResult("artifact_schema_unsupported", fmt.Sprintf("%s: %v", op, err))
+	case errors.Is(err, corerrors.ErrArtifactSchemaInvalid):
+		return makeErrorResult("artifact_schema_invalid", fmt.Sprintf("%s: %v", op, err))
+	case errors.Is(err, corerrors.ErrArtifactSchemaLowering):
+		return makeErrorResult("artifact_schema_lowering", fmt.Sprintf("%s: %v", op, err))
 	case errors.Is(err, corerrors.ErrWriteIndeterminate):
 		// A durable write's outcome is uncertain (e.g. a parent-directory
 		// fsync failure after the rename already committed). Distinct from

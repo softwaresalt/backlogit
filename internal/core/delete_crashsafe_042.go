@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/softwaresalt/backlogit/internal/db"
+	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 )
 
 // DeleteArtifact removes an artifact from both the filesystem and the SQLite
@@ -24,12 +25,50 @@ func DeleteArtifact(ctx context.Context, ws *Workspace, id string) error {
 		return fmt.Errorf("delete artifact: workspace or database is not initialized")
 	}
 
+	lockedCtx, globalUnlock, err := LockArtifactMutationLifecycle(ctx, ws)
+	if err != nil {
+		return fmt.Errorf("delete artifact: lock shipment lifecycle: %w", err)
+	}
+	defer func() {
+		if unlockErr := globalUnlock(); unlockErr != nil {
+			slog.WarnContext(ctx, "delete artifact: release shipment lifecycle lock", "id", id, "error", unlockErr)
+		}
+	}()
+	ctx = lockedCtx
+
+	artifactCtx, artifactUnlock, err := lockArtifactMutations(ctx, ws, []string{id})
+	if err != nil {
+		return fmt.Errorf("delete artifact: lock artifact %s: %w", id, err)
+	}
+	defer func() {
+		if unlockErr := artifactUnlock(); unlockErr != nil {
+			slog.WarnContext(ctx, "delete artifact: release artifact lock", "id", id, "error", unlockErr)
+		}
+	}()
+	ctx = artifactCtx
+
+	if err := preflightArtifactSchemaScope(ctx, ws, []string{id}); err != nil {
+		return fmt.Errorf("delete artifact: preflight artifact schema: %w", err)
+	}
+
 	filePath, err := FindArtifactPath(ctx, ws, id)
 	if err != nil {
 		return fmt.Errorf("find artifact: %w", err)
 	}
 
 	tempPath := strings.TrimSuffix(filePath, ".md") + ".deleting.md"
+	if _, statErr := os.Stat(tempPath); statErr == nil {
+		if err := preflightArtifactSchemaPath(tempPath); err != nil {
+			return fmt.Errorf("delete artifact: preflight occupied temporary destination: %w", err)
+		}
+		return fmt.Errorf(
+			"delete artifact: temporary destination %s is occupied: %w",
+			tempPath,
+			blerrors.ErrValidation,
+		)
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("delete artifact: inspect temporary destination: %w", statErr)
+	}
 	if err := os.Rename(filePath, tempPath); err != nil {
 		return fmt.Errorf("prepare delete: %w", err)
 	}

@@ -173,6 +173,10 @@ func reconcileArchivedItem(
 		wrErr := fmt.Errorf("parse artifact %s: %w", itemID, err)
 		return ReconciliationItemResult{ID: itemID, Outcome: ReconciliationPartial, Error: wrErr.Error()}, wrErr
 	}
+	if err := validateArtifactSchemaStamp(fm); err != nil {
+		wrErr := fmt.Errorf("reconcile item %s artifact schema: %w", itemID, err)
+		return ReconciliationItemResult{ID: itemID, Outcome: ReconciliationPartial, Error: wrErr.Error()}, wrErr
+	}
 
 	// Step 4: Validate that the item is actually archived (status == "archived"
 	// AND archived_status is present). A queued or active file with stale
@@ -394,6 +398,9 @@ func setItemStatusAndMeta(ctx context.Context, database *sql.DB, ws *Workspace, 
 	if current, _ := fm["status"].(string); current != expectedStatus {
 		return fmt.Errorf("%s: status changed from %q to %q since unarchive: %w",
 			itemID, expectedStatus, current, blerrors.ErrShipmentConflict)
+	}
+	if err := stampArtifactSchema(fm); err != nil {
+		return fmt.Errorf("reconcile item %s: %w", itemID, err)
 	}
 
 	fm["status"] = status

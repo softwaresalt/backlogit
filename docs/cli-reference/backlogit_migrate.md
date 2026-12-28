@@ -22,6 +22,10 @@ Use --source with --adapter backlog-md for source imports. Use --dry-run and
 layout migrations, not source imports. Use --workspace-dir to rename a legacy
 .backlogit workspace directory to the new .backlog default.
 
+Live internal layout migrations and rollbacks require
+BACKLOGIT_ENABLE_LAYOUT_MIGRATION=1. Layout --dry-run previews remain available
+without the environment flag, while --rollback --dry-run is always refused.
+
 ```text
 backlogit migrate [flags]
 ```
@@ -46,7 +50,7 @@ backlogit migrate [flags]
       --dry-run          preview changes without moving files
       --format string    report format: text or json (default "text")
   -h, --help             help for migrate
-      --rollback         reverse a previous migration
+      --rollback         reverse a previous layout migration (live operation only; requires BACKLOGIT_ENABLE_LAYOUT_MIGRATION=1)
       --source string    path to source workspace or file to import
       --validate         validate the source import without writing artifacts
       --workspace-dir    rename a legacy .backlogit workspace directory to .backlog

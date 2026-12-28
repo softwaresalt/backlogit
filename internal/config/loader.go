@@ -21,6 +21,10 @@ var logger = slog.With("package", "config")
 
 // Load reads and validates config.yaml from the workspace directory.
 func Load(_ context.Context, workspacePath string) (*WorkspaceConfig, error) {
+	if _, err := ReadWorkspaceSchemaRequirement(workspacePath); err != nil {
+		return nil, fmt.Errorf("validate workspace artifact schema requirement: %w", err)
+	}
+
 	cfgPath := filepath.Join(workspacePath, "config.yaml")
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {

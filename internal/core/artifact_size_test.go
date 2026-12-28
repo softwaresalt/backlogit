@@ -181,6 +181,7 @@ func TestSetArtifactSize_GoldenBodyPreserved(t *testing.T) {
 	for k, v := range mdBefore.Frontmatter {
 		expected[k] = v
 	}
+	expected["artifact_schema"] = 1
 	expected["custom_fields"] = map[string]any{"size": "L"}
 	assert.Equal(t, expected, mdAfter.Frontmatter)
 }

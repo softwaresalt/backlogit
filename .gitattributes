@@ -19,3 +19,4 @@ internal/faultline/testdata/parity_v1.golden.json text eol=lf
 *.jpeg -text
 *.gif -text
 *.ico -text
+tests/integration/testdata/artifact_corpus/** -text

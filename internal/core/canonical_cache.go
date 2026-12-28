@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // scanCanonicalArtifactsFn is the package-level seam through which both the
 // per-call CreateArtifact uniqueness guard and NewCanonicalCache reach the
@@ -22,20 +25,29 @@ var scanCanonicalArtifactsFn = scanCanonicalArtifacts
 // A CanonicalCache is scoped to one sequential batch and is NOT safe for
 // concurrent use.
 type CanonicalCache struct {
-	refs map[string][]artifactRef
+	refs          map[string][]artifactRef
+	historicalIDs []string
 }
 
 // NewCanonicalCache performs the one-time canonical scan for a batch and returns
-// a cache seeded with the current on-disk artifact set.
+// a cache seeded with the current canonical and historical on-disk artifact
+// sets.
 func NewCanonicalCache(ws *Workspace) (*CanonicalCache, error) {
 	refs, err := scanCanonicalArtifactsFn(ws)
 	if err != nil {
 		return nil, fmt.Errorf("build canonical cache: %w", err)
 	}
+	ids, err := historicalIDsFromDisk(ws)
+	if err != nil {
+		return nil, fmt.Errorf("build canonical cache historical ids: %w", err)
+	}
 	if refs == nil {
 		refs = make(map[string][]artifactRef)
 	}
-	return &CanonicalCache{refs: refs}, nil
+	if ids == nil {
+		ids = make([]string, 0)
+	}
+	return &CanonicalCache{refs: refs, historicalIDs: ids}, nil
 }
 
 // ensureSeeded lazily performs the one-time canonical scan when the cache was
@@ -47,17 +59,25 @@ func NewCanonicalCache(ws *Workspace) (*CanonicalCache, error) {
 // != nil), including an empty-but-non-nil map from NewCanonicalCache, is left
 // untouched so a batch still scans exactly once.
 func (c *CanonicalCache) ensureSeeded(ws *Workspace) error {
-	if c == nil || c.refs != nil {
+	if c == nil || c.refs != nil && c.historicalIDs != nil {
 		return nil
 	}
 	refs, err := scanCanonicalArtifactsFn(ws)
 	if err != nil {
 		return fmt.Errorf("seed canonical cache: %w", err)
 	}
+	ids, err := historicalIDsFromDisk(ws)
+	if err != nil {
+		return fmt.Errorf("seed canonical cache historical ids: %w", err)
+	}
 	if refs == nil {
 		refs = make(map[string][]artifactRef)
 	}
+	if ids == nil {
+		ids = make([]string, 0)
+	}
 	c.refs = refs
+	c.historicalIDs = ids
 	return nil
 }
 
@@ -81,6 +101,7 @@ func (c *CanonicalCache) record(id, path string) {
 		c.refs = make(map[string][]artifactRef)
 	}
 	c.refs[id] = append(c.refs[id], artifactRef{path: path, id: id})
+	c.historicalIDs = append(c.historicalIDs, id)
 }
 
 // WithCanonicalCache shares a pre-built canonical scan across a bulk-create batch
@@ -88,4 +109,27 @@ func (c *CanonicalCache) record(id, path string) {
 // per create. Omit it for single interactive creates.
 func WithCanonicalCache(c *CanonicalCache) Option {
 	return func(o *createOptions) { o.canonicalCache = c }
+}
+
+func createPreflightSnapshot(
+	ctx context.Context,
+	ws *Workspace,
+	cache *CanonicalCache,
+) ([]string, map[string][]artifactRef, error) {
+	if cache != nil {
+		if err := cache.ensureSeeded(ws); err != nil {
+			return nil, nil, fmt.Errorf("seed canonical cache: %w", err)
+		}
+		return append([]string(nil), cache.historicalIDs...), cache.refs, nil
+	}
+
+	ids, err := historicalIDsFromDiskContext(ctx, ws)
+	if err != nil {
+		return nil, nil, fmt.Errorf("scan historical artifact ids: %w", err)
+	}
+	refs, err := scanCanonicalArtifactsFn(ws)
+	if err != nil {
+		return nil, nil, fmt.Errorf("scan canonical artifacts: %w", err)
+	}
+	return ids, refs, nil
 }

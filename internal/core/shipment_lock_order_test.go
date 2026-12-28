@@ -96,6 +96,83 @@ type shipmentLockOrderGateRunner struct {
 	globalAcquired <-chan struct{}
 }
 
+func TestU223A11_LockShipmentMembershipDefaultWaitSelectsLifecycleGlobalBound(t *testing.T) {
+	ws := setupShipmentWorkspace(t)
+	ctx := t.Context()
+
+	globalUnlock, err := lockShipmentMembership(ctx, ws, shipmentLifecycleGlobalLockID)
+	require.NoError(t, err)
+	globalHeld := true
+	t.Cleanup(func() {
+		if globalHeld {
+			require.NoError(t, globalUnlock())
+		}
+	})
+
+	const ordinaryID = "ordinary-membership-wait"
+	ordinaryUnlock, err := lockShipmentMembership(ctx, ws, ordinaryID)
+	require.NoError(t, err)
+	ordinaryHeld := true
+	t.Cleanup(func() {
+		if ordinaryHeld {
+			require.NoError(t, ordinaryUnlock())
+		}
+	})
+
+	type lockResult struct {
+		unlock  func() error
+		elapsed time.Duration
+		err     error
+	}
+	acquire := func(id string, result chan<- lockResult) {
+		started := time.Now()
+		unlock, lockErr := lockShipmentMembership(ctx, ws, id)
+		result <- lockResult{
+			unlock:  unlock,
+			elapsed: time.Since(started),
+			err:     lockErr,
+		}
+	}
+
+	globalResult := make(chan lockResult, 1)
+	ordinaryResult := make(chan lockResult, 1)
+	go acquire(shipmentLifecycleGlobalLockID, globalResult)
+	go acquire(ordinaryID, ordinaryResult)
+
+	var ordinary lockResult
+	select {
+	case ordinary = <-ordinaryResult:
+	case <-time.After(defaultGateLockBoundedWait + 2*time.Second):
+		t.Fatal("ordinary membership acquisition did not observe the 3s bounded wait")
+	}
+	require.ErrorIs(t, ordinary.err, blerrors.ErrGateInProgress)
+	require.GreaterOrEqual(t, ordinary.elapsed, defaultGateLockBoundedWait)
+	require.Less(t, ordinary.elapsed, defaultGateLockBoundedWait+2*time.Second)
+
+	select {
+	case global := <-globalResult:
+		t.Fatalf("global acquisition ended before the lock was released after 3s: elapsed=%s err=%v", global.elapsed, global.err)
+	default:
+	}
+
+	require.NoError(t, globalUnlock())
+	globalHeld = false
+
+	select {
+	case global := <-globalResult:
+		require.NoError(t, global.err)
+		require.NotNil(t, global.unlock)
+		require.NoError(t, global.unlock())
+		require.Greater(t, global.elapsed, defaultGateLockBoundedWait)
+		require.Less(t, global.elapsed, lifecycleGlobalLockBoundedWait)
+	case <-time.After(lifecycleGlobalLockBoundedWait + time.Second):
+		t.Fatal("global acquisition did not succeed within the lifecycle 30s bound")
+	}
+
+	require.NoError(t, ordinaryUnlock())
+	ordinaryHeld = false
+}
+
 func (r shipmentLockOrderGateRunner) Run(
 	_ context.Context,
 	_ []string,
@@ -205,7 +282,7 @@ func TestP021ClaimSerialization_RepeatedMembershipAndGenericWritersContend(t *te
 				select {
 				case writerErr := <-result:
 					require.NoError(t, writerErr, "%s writer failed", name)
-				case <-time.After(defaultGateLockBoundedWait + 2*time.Second):
+				case <-time.After(lifecycleGlobalLockBoundedWait + 2*time.Second):
 					t.Fatalf("%s writer did not finish after global lock release", name)
 				}
 			}
@@ -270,7 +347,7 @@ func TestShipmentLifecycleBarrier_SingularTypedMemberWriterWaits(t *testing.T) {
 		if !completedWhileHeld {
 			select {
 			case writerErr = <-result:
-			case <-time.After(defaultGateLockBoundedWait + 2*time.Second):
+			case <-time.After(lifecycleGlobalLockBoundedWait + 2*time.Second):
 				t.Fatal("singular member writer did not finish after the lifecycle-global barrier was released")
 			}
 		}
@@ -287,7 +364,7 @@ func TestShipmentLifecycleBarrier_SingularTypedMemberWriterWaits(t *testing.T) {
 		}
 	})
 
-	t.Run("standalone_non_member_remains_unbarriered", func(t *testing.T) {
+	t.Run("standalone_non_member_uses_lifecycle_barrier", func(t *testing.T) {
 		ws := setupShipmentWorkspace(t)
 		ctx := context.Background()
 		feature, err := CreateArtifact(ctx, ws, "standalone barrier feature", "feature")
@@ -335,12 +412,12 @@ func TestShipmentLifecycleBarrier_SingularTypedMemberWriterWaits(t *testing.T) {
 			}
 		}
 
-		require.False(t, barrierAttempted,
-			"standalone non-member writer was routed through the lifecycle-global barrier")
+		require.True(t, barrierAttempted,
+			"standalone non-member writer bypassed the lifecycle-global barrier")
 		require.False(t, timedOut,
 			"standalone non-member writer did not complete while the unrelated global barrier was held")
-		require.True(t, completedWhileHeld,
-			"standalone non-member writer waited on the unrelated global barrier")
+		require.False(t, completedWhileHeld,
+			"standalone non-member writer completed while the unrelated global barrier was held")
 		require.NoError(t, writerErr)
 	})
 }
@@ -462,14 +539,14 @@ func TestShipmentLifecycleLockOrder_ReconcileAndAddUseGlobalFirst(t *testing.T) 
 	if !reconcileCompletedWhileGated {
 		select {
 		case reconcileErr = <-reconcileResult:
-		case <-time.After(defaultGateLockBoundedWait + 5*time.Second):
+		case <-time.After(lifecycleGlobalLockBoundedWait + 5*time.Second):
 			t.Fatal("reconcile did not converge after the test released the item-log gate")
 		}
 	}
 	if !addCompletedWhileGated {
 		select {
 		case addErr = <-addResult:
-		case <-time.After(defaultGateLockBoundedWait + 5*time.Second):
+		case <-time.After(lifecycleGlobalLockBoundedWait + 5*time.Second):
 			t.Fatal("add did not converge after Reconcile released the membership gate and the test released the item-log gate")
 		}
 	}

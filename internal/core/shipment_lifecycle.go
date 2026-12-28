@@ -110,6 +110,9 @@ func ClaimShipment(ctx context.Context, ws *Workspace, shipmentID string) (*mode
 	if current.Status != models.StatusQueued || !slices.Equal(NormalizeShipmentItems(current), memberIDs) {
 		return nil, fmt.Errorf("shipment %s changed while acquiring claim locks: %w", shipmentID, blerrors.ErrShipmentConflict)
 	}
+	if err := preflightArtifactSchemaScope(lockedCtx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s claim artifact schemas: %w", shipmentID, err)
+	}
 
 	if err := requireShipmentPredecessorsShipped(lockedCtx, ws, current); err != nil {
 		return nil, err
@@ -535,6 +538,10 @@ func ShipShipment(ctx context.Context, ws *Workspace, shipmentID string, commit 
 	if shipment.Status != models.StatusActive {
 		return nil, fmt.Errorf("ship shipment %s: %w", shipmentID, blerrors.ErrShipmentConflict)
 	}
+	explicitPreflightScope := append([]string{shipmentID}, NormalizeShipmentItems(shipment)...)
+	if err := preflightArtifactSchemaScope(ctx, ws, explicitPreflightScope); err != nil {
+		return nil, fmt.Errorf("preflight shipment %s ship artifact schemas: %w", shipmentID, err)
+	}
 	ctx = withShipmentOperation(ctx, shipmentID)
 
 	// Fire pre-ship hooks (top-level).
@@ -626,6 +633,9 @@ func ShipShipment(ctx context.Context, ws *Workspace, shipmentID string, commit 
 		if scopeErr != nil {
 			return fmt.Errorf("resolve release scope: %w", scopeErr)
 		}
+		if err := preflightArtifactSchemaScope(ctx, ws, append([]string{shipmentID}, releaseScope...)); err != nil {
+			return fmt.Errorf("preflight release scope artifact schemas: %w", err)
+		}
 
 		// Two-level shipment gate (082-F ST4.2): validate member-task gate
 		// evidence and run a shipment-level autoharness gate check over the
@@ -675,6 +685,9 @@ func ShipShipment(ctx context.Context, ws *Workspace, shipmentID string, commit 
 		ctx, releaseArtifactLocks, artifactLockErr = lockArtifactMutations(ctx, ws, rollbackIDs)
 		if artifactLockErr != nil {
 			return fmt.Errorf("lock release scope artifacts: %w", artifactLockErr)
+		}
+		if err := preflightArtifactSchemaScope(ctx, ws, rollbackIDs); err != nil {
+			return fmt.Errorf("preflight locked release scope artifact schemas: %w", err)
 		}
 		scopedCtx := context.WithValue(ctx, shipmentMemberCascadeBoundaryContextKey{}, explicitScopeSet)
 		// Re-run the completion gate after acquiring the artifact locks so no
@@ -1239,12 +1252,38 @@ func adoptItem(ctx context.Context, ws *Workspace, itemID, newParentID string, o
 		defer func() { _ = unlockStash() }()
 		ctx = withStashLockHeld(ctx)
 	}
-	lockedCtx, releaseArtifactLocks, lockErr := lockArtifactMutations(ctx, ws, []string{itemID, newParentID})
+
+	// Hold the lifecycle barrier while discovering cross-reference owners so no
+	// writer can add a reference between the scan and acquisition of owner
+	// locks. The later apply pass runs with all of these locks still held.
+	lockedLifecycleCtx, releaseLifecycle, lockErr := lockShipmentLifecycleGlobal(ctx, ws)
 	if lockErr != nil {
-		return nil, fmt.Errorf("adopt item %s: acquire mutation lock: %w", itemID, lockErr)
+		return nil, fmt.Errorf("adopt item %s: acquire lifecycle lock: %w", itemID, lockErr)
+	}
+	defer func() { _ = releaseLifecycle() }()
+	ctx = lockedLifecycleCtx
+
+	lockIDs := []string{itemID, newParentID}
+	if !opts.KeepID {
+		candidates, scanErr := findCrossArtifactReferences(ctx, ws, itemID, "\x00")
+		if scanErr != nil {
+			return nil, fmt.Errorf("adopt item %s: discover cross-reference owners: %w", itemID, scanErr)
+		}
+		for _, candidate := range candidates {
+			lockIDs = append(lockIDs, candidate.artifact.ID)
+		}
+	}
+	lockIDs = uniqueNonEmptyStrings(lockIDs)
+	lockedCtx, releaseArtifactLocks, lockErr := lockArtifactMutations(ctx, ws, lockIDs)
+	if lockErr != nil {
+		return nil, fmt.Errorf("adopt item %s: acquire mutation locks: %w", itemID, lockErr)
 	}
 	defer func() { _ = releaseArtifactLocks() }()
 	ctx = lockedCtx
+
+	if err := preflightArtifactSchemaScope(ctx, ws, lockIDs); err != nil {
+		return nil, fmt.Errorf("preflight adopt item %s artifact schemas: %w", itemID, err)
+	}
 
 	if newParentID == "" {
 		return nil, fmt.Errorf("adopt item %s: new_parent_id is required", itemID)
@@ -1341,6 +1380,17 @@ func adoptItem(ctx context.Context, ws *Workspace, itemID, newParentID string, o
 
 	if newID != oldID && custodyEnvelopeNames(artifact, oldID) {
 		return nil, fmt.Errorf("adopt item %s: %w: a workflow custody envelope names %s, so adoption cannot change its ID", itemID, blerrors.ErrValidation, oldID)
+	}
+
+	// The replacement ID is an independent mutation target. Hold its artifact
+	// lock before reserving the sequence or touching either artifact file.
+	if newID != oldID && !artifactMutationLockHeld(ctx, newID) {
+		newIDCtx, releaseNewIDLock, newIDLockErr := lockArtifactMutations(ctx, ws, []string{newID})
+		if newIDLockErr != nil {
+			return nil, fmt.Errorf("adopt item %s: acquire new ID mutation lock %s: %w", itemID, newID, newIDLockErr)
+		}
+		defer func() { _ = releaseNewIDLock() }()
+		ctx = newIDCtx
 	}
 
 	// Reserve newID (and journal adoption pre-create state) while holding ONLY

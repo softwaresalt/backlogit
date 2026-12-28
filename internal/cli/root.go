@@ -315,56 +315,141 @@ func applyLogLevel(level string) {
 	slog.SetDefault(slog.New(h))
 }
 
-func writeBootstrapFileIfNotExistsInRoot(dstHandle *os.Root, dstDirAbs, relName string, data []byte) error {
+var exclusiveBootstrapCreateAfterCreateHook func(string, *os.File) error
+
+func writeBootstrapFileIfNotExistsInRoot(
+	dstHandle *os.Root,
+	dstDirAbs, relName string,
+	data []byte,
+) (created bool, resultErr error) {
 	targetAbs := filepath.Join(dstDirAbs, relName)
 	info, statErr := dstHandle.Lstat(relName)
 	if statErr == nil {
 		isLink, linkErr := core.IsSymlinkOrReparsePoint(info, targetAbs)
 		if linkErr != nil || isLink || info.Mode()&os.ModeIrregular != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("bootstrap target %s is redirected or not a regular file: %w", targetAbs, corerrors.ErrValidation)
+			return false, fmt.Errorf("bootstrap target %s is redirected or not a regular file: %w", targetAbs, corerrors.ErrValidation)
 		}
-		return nil
+		return false, nil
 	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("inspect bootstrap target %s: %w", targetAbs, statErr)
+		return false, fmt.Errorf("inspect bootstrap target %s: %w", targetAbs, statErr)
 	}
 
 	f, err := dstHandle.OpenFile(relName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		current, inspectErr := dstHandle.Lstat(relName)
+		if inspectErr != nil {
+			return false, fmt.Errorf("inspect concurrently created bootstrap target %s: %w", targetAbs, inspectErr)
+		}
+		isLink, linkErr := core.IsSymlinkOrReparsePoint(current, targetAbs)
+		if linkErr != nil || isLink || current.Mode()&os.ModeIrregular != 0 || !current.Mode().IsRegular() {
+			return false, fmt.Errorf("bootstrap target %s is redirected or not a regular file: %w",
+				targetAbs, corerrors.ErrValidation)
+		}
+		return false, nil
+	}
 	if err != nil {
-		return fmt.Errorf("create bootstrap target %s: %w", targetAbs, err)
+		return false, fmt.Errorf("create bootstrap target %s: %w", targetAbs, err)
 	}
 	fClosed := false
+	committed := false
+	var createdInfo os.FileInfo
 	defer func() {
-		if !fClosed {
-			_ = f.Close()
+		if committed {
+			return
+		}
+		if cleanupErr := cleanupBootstrapExclusiveCreate(
+			dstHandle,
+			targetAbs,
+			relName,
+			f,
+			createdInfo,
+			&fClosed,
+		); cleanupErr != nil {
+			resultErr = errors.Join(
+				resultErr,
+				fmt.Errorf("clean up incomplete bootstrap target %s: %w", targetAbs, cleanupErr),
+			)
 		}
 	}()
 	openedStat, err := f.Stat()
 	if err != nil {
-		return fmt.Errorf("stat bootstrap target %s: %w", targetAbs, err)
+		return false, fmt.Errorf("stat bootstrap target %s: %w", targetAbs, err)
 	}
 	lstatStat, err := dstHandle.Lstat(relName)
 	if err != nil || !os.SameFile(openedStat, lstatStat) {
-		return fmt.Errorf("bootstrap target %s identity changed after open: %w", targetAbs, corerrors.ErrValidation)
+		return false, fmt.Errorf("bootstrap target %s identity changed after open: %w", targetAbs, corerrors.ErrValidation)
+	}
+	createdInfo = openedStat
+	if exclusiveBootstrapCreateAfterCreateHook != nil {
+		if err := exclusiveBootstrapCreateAfterCreateHook(targetAbs, f); err != nil {
+			return false, fmt.Errorf("after bootstrap exclusive create hook: %w", err)
+		}
 	}
 	written := 0
 	for written < len(data) {
 		n, wErr := f.Write(data[written:])
 		if wErr != nil {
-			return fmt.Errorf("write bootstrap target %s: %w", targetAbs, wErr)
+			return false, fmt.Errorf("write bootstrap target %s: %w", targetAbs, wErr)
 		}
 		if n == 0 {
-			return fmt.Errorf("short write to bootstrap target %s: %w", targetAbs, io.ErrShortWrite)
+			return false, fmt.Errorf("short write to bootstrap target %s: %w", targetAbs, io.ErrShortWrite)
 		}
 		written += n
 	}
 	if err := f.Sync(); err != nil {
-		return fmt.Errorf("sync bootstrap target %s: %w", targetAbs, err)
+		return false, fmt.Errorf("sync bootstrap target %s: %w", targetAbs, err)
 	}
 	fClosed = true
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("close bootstrap target %s: %w", targetAbs, err)
+		return false, fmt.Errorf("close bootstrap target %s: %w", targetAbs, err)
 	}
-	return nil
+	committed = true
+	return true, nil
+}
+
+func cleanupBootstrapExclusiveCreate(
+	dstHandle *os.Root,
+	targetAbs, relName string,
+	file *os.File,
+	createdInfo os.FileInfo,
+	closed *bool,
+) error {
+	var identityErr error
+	if createdInfo == nil {
+		info, err := file.Stat()
+		if err != nil {
+			identityErr = fmt.Errorf("identify incomplete target: %w", err)
+		} else {
+			createdInfo = info
+		}
+	}
+	var closeErr error
+	if !*closed {
+		*closed = true
+		if err := file.Close(); err != nil {
+			closeErr = fmt.Errorf("close incomplete target: %w", err)
+			if errors.Is(err, os.ErrClosed) {
+				return errors.Join(identityErr, closeErr)
+			}
+		}
+	}
+	if identityErr != nil {
+		return errors.Join(identityErr, closeErr)
+	}
+	current, statErr := dstHandle.Lstat(relName)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return closeErr
+	}
+	if statErr != nil {
+		return errors.Join(closeErr, fmt.Errorf("inspect incomplete target %s: %w", targetAbs, statErr))
+	}
+	if !os.SameFile(createdInfo, current) {
+		return closeErr
+	}
+	if err := dstHandle.Remove(relName); err != nil {
+		return errors.Join(closeErr, fmt.Errorf("remove incomplete target %s: %w", targetAbs, err))
+	}
+	return closeErr
 }
 
 func writeWorkspaceBootstrapDefaults(wsRoot, storageHandle *os.Root, cleanRoot, storageDirName string) error {
@@ -459,19 +544,82 @@ func writeWorkspaceBootstrapDefaults(wsRoot, storageHandle *os.Root, cleanRoot, 
 		return fmt.Errorf("render defaults: %w", err)
 	}
 
+	configInfo, configStatErr := storageHandle.Lstat("config.yaml")
+	configMissing := errors.Is(configStatErr, os.ErrNotExist)
+	if configStatErr == nil {
+		configLink, configLinkErr := core.IsSymlinkOrReparsePoint(configInfo, filepath.Join(storageAbs, "config.yaml"))
+		if configLinkErr != nil || configLink || configInfo.Mode()&os.ModeIrregular != 0 || !configInfo.Mode().IsRegular() {
+			return fmt.Errorf("bootstrap target %s is redirected or not a regular file: %w",
+				filepath.Join(storageAbs, "config.yaml"), corerrors.ErrValidation)
+		}
+	} else if !configMissing {
+		return fmt.Errorf("inspect bootstrap target %s: %w", filepath.Join(storageAbs, "config.yaml"), configStatErr)
+	}
+	markerInfo, markerStatErr := storageHandle.Lstat(config.ArtifactSchemaPublicationMarkerFilename)
+	publicationPending := markerStatErr == nil
+	if publicationPending {
+		markerLink, markerLinkErr := core.IsSymlinkOrReparsePoint(
+			markerInfo,
+			filepath.Join(storageAbs, config.ArtifactSchemaPublicationMarkerFilename),
+		)
+		if markerLinkErr != nil || markerLink ||
+			markerInfo.Mode()&os.ModeIrregular != 0 || !markerInfo.Mode().IsRegular() {
+			return fmt.Errorf("artifact schema publication marker is redirected or not a regular file: %w",
+				corerrors.ErrValidation)
+		}
+	} else if !errors.Is(markerStatErr, os.ErrNotExist) {
+		return fmt.Errorf("inspect artifact schema publication marker: %w", markerStatErr)
+	}
+	if configMissing && !publicationPending {
+		if _, err := writeBootstrapFileIfNotExistsInRoot(
+			storageHandle,
+			storageAbs,
+			config.ArtifactSchemaPublicationMarkerFilename,
+			nil,
+		); err != nil {
+			return err
+		}
+		publicationPending = true
+	}
+	if publicationPending {
+		data, ok := topDefaults[config.ArtifactSchemaRecordFilename]
+		if !ok {
+			return fmt.Errorf("missing rendered default %s", config.ArtifactSchemaRecordFilename)
+		}
+		created, err := writeBootstrapFileIfNotExistsInRoot(
+			storageHandle,
+			storageAbs,
+			config.ArtifactSchemaRecordFilename,
+			data,
+		)
+		if err != nil {
+			return err
+		}
+		if !created {
+			if _, err := config.ReadWorkspaceSchemaRequirementLenient(storageAbs); err != nil {
+				return fmt.Errorf("validate existing artifact schema requirement for new config: %w", err)
+			}
+		}
+	}
+
 	for _, name := range []string{"config.yaml", "registry.yaml", "header-def.yaml", "stash.jsonl", "hooks.yaml", "migration.yaml"} {
 		data, ok := topDefaults[name]
 		if !ok {
 			return fmt.Errorf("missing rendered default %s", name)
 		}
-		if err := writeBootstrapFileIfNotExistsInRoot(storageHandle, storageAbs, name, data); err != nil {
+		if _, err := writeBootstrapFileIfNotExistsInRoot(storageHandle, storageAbs, name, data); err != nil {
 			return err
+		}
+	}
+	if publicationPending {
+		if err := storageHandle.Remove(config.ArtifactSchemaPublicationMarkerFilename); err != nil {
+			return fmt.Errorf("remove artifact schema publication marker: %w", err)
 		}
 	}
 
 	templatesAbs := filepath.Join(storageAbs, "templates")
 	for fileName, data := range templateDefaults {
-		if err := writeBootstrapFileIfNotExistsInRoot(templatesHandle, templatesAbs, fileName, data); err != nil {
+		if _, err := writeBootstrapFileIfNotExistsInRoot(templatesHandle, templatesAbs, fileName, data); err != nil {
 			return err
 		}
 	}
@@ -1105,6 +1253,11 @@ func openMCPServer(ctx context.Context, rootPath string) (*mcpinternal.Server, e
 		return s, nil
 	}
 	if errors.Is(err, os.ErrNotExist) {
+		s := mcpinternal.NewServerForRoot(rootPath)
+		wireMCPMetadataProvider(s, rootPath)
+		return s, nil
+	}
+	if errors.Is(err, config.ErrWorkspaceSchemaUnsupported) {
 		s := mcpinternal.NewServerForRoot(rootPath)
 		wireMCPMetadataProvider(s, rootPath)
 		return s, nil

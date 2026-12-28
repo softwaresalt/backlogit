@@ -25,7 +25,7 @@ This is a destructive operation and requires --force.`,
 		RunE: func(cmd *cobra.Command, args []string) (retErr error) {
 			id := args[0]
 			ctx := context.Background()
-			ws, err := core.NewWorkspace(ctx, *cwd)
+			ws, err := core.NewWorkspace(ctx, *cwd, core.WithWorkspaceAutoRecovery(false))
 			if err != nil {
 				return fmt.Errorf("open workspace: %w", err)
 			}

@@ -444,7 +444,7 @@ func TestNormalizeBlockedShipmentForRecovery_ChecksOwnershipAfterGlobalLock(t *t
 	select {
 	case normalizeErr := <-result:
 		require.ErrorIs(t, normalizeErr, blerrors.ErrShipmentConflict)
-	case <-time.After(defaultGateLockBoundedWait + 2*time.Second):
+	case <-time.After(lifecycleGlobalLockBoundedWait + 2*time.Second):
 		t.Fatal("normalizer did not finish after global lock release")
 	}
 	require.Equal(t, 1, countShipmentLifecycleJournalFiles(t, shipmentOpsRoot(ws.RootPath)))
@@ -1163,7 +1163,7 @@ func TestReturnBlockedRecovery_IntentPartialRollsBackExactly(t *testing.T) {
 			select {
 			case recoveryErr := <-recovered:
 				require.NoError(t, recoveryErr)
-			case <-time.After(defaultGateLockBoundedWait + 2*time.Second):
+			case <-time.After(lifecycleGlobalLockBoundedWait + 2*time.Second):
 				t.Fatalf("return-blocked recovery did not finish after releasing %s", tt.name)
 			}
 

@@ -95,6 +95,10 @@ func lockTaskFile(taskFilePath string) (unlock func() error, err error) {
 // acquire a contended task lock before failing fast with a retryable error.
 const defaultGateLockBoundedWait = 3 * time.Second
 
+// lifecycleGlobalLockBoundedWait bounds the workspace lifecycle barrier
+// independently from gate, mutation, and item-log lock waits.
+const lifecycleGlobalLockBoundedWait = 30 * time.Second
+
 // defaultGateLockHeartbeat is the sidecar ModTime refresh interval used while a
 // gate holds the lock. It is strictly less than taskStaleLockTTL so a long gate
 // run (timeout_seconds may exceed the 60s TTL) never lets a concurrent

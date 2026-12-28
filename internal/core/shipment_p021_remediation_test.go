@@ -49,7 +49,7 @@ func TestP021ClaimSerialization_MembershipAndGenericWritersUseGlobalLock(t *test
 		if !completedWhileLocked {
 			select {
 			case early = <-result:
-			case <-time.After(defaultGateLockBoundedWait + 2*time.Second):
+			case <-time.After(lifecycleGlobalLockBoundedWait + 2*time.Second):
 				t.Fatal("membership writer did not finish after the global lifecycle lock was released")
 			}
 		}
@@ -164,7 +164,7 @@ func TestP021ClaimSerialization_MembershipAndGenericWritersUseGlobalLock(t *test
 			if !completedWhileLocked {
 				select {
 				case actionErr = <-result:
-				case <-time.After(defaultGateLockBoundedWait + 2*time.Second):
+				case <-time.After(lifecycleGlobalLockBoundedWait + 2*time.Second):
 					t.Fatalf("%s did not finish after the global lifecycle lock was released", writer.name)
 				}
 			}

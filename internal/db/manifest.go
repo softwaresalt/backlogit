@@ -46,10 +46,11 @@ var artifactDirs = map[string]bool{
 
 // configFiles are the known workspace configuration filenames.
 var configFiles = map[string]bool{
-	"config.yaml":     true,
-	"registry.yaml":   true,
-	"hooks.yaml":      true,
-	"header-def.yaml": true,
+	"artifact-schema.yaml": true,
+	"config.yaml":          true,
+	"registry.yaml":        true,
+	"hooks.yaml":           true,
+	"header-def.yaml":      true,
 }
 
 // FileEntry records the stat metadata for a single file in the workspace manifest,
