@@ -7,7 +7,7 @@ ingested_at: "2026-12-28T21:28:00Z"
 schema_version: "1.0"
 chunk_strategy: h1-h2-h3
 closure_status: READY
-compaction_status: pending
+compaction_status: done
 provenance:
   source_stash_id: DE4988CC
   source_deliberation_id: "none"
@@ -20,7 +20,7 @@ docline:
   close_path: shipment-ship
   close_evidence: .backlogit/reconcile/224-S-safe-close-2026-12-28T212421Z.md
   closure_status: READY
-  compaction_status: pending
+  compaction_status: done
 ---
 
 ## Release and governed scope
@@ -198,5 +198,6 @@ release conditions, and the migration is safely disabled.
 
 ## P-020 compaction
 
-`compaction_status: pending`. Post-merge context compaction remains to be
-invoked and finalized after this closure artifact is accepted.
+`compaction_status: done`. Mandatory compact-context was invoked for target
+`all`; no stale candidate files qualified for archival, and the canonical
+plan, memory, and closure evidence were preserved.
