@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/softwaresalt/backlogit/internal/db"
+	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 )
 
 // DeleteArtifact removes an artifact from both the filesystem and the SQLite
@@ -56,6 +57,18 @@ func DeleteArtifact(ctx context.Context, ws *Workspace, id string) error {
 	}
 
 	tempPath := strings.TrimSuffix(filePath, ".md") + ".deleting.md"
+	if _, statErr := os.Stat(tempPath); statErr == nil {
+		if err := preflightArtifactSchemaPath(tempPath); err != nil {
+			return fmt.Errorf("delete artifact: preflight occupied temporary destination: %w", err)
+		}
+		return fmt.Errorf(
+			"delete artifact: temporary destination %s is occupied: %w",
+			tempPath,
+			blerrors.ErrValidation,
+		)
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("delete artifact: inspect temporary destination: %w", statErr)
+	}
 	if err := os.Rename(filePath, tempPath); err != nil {
 		return fmt.Errorf("prepare delete: %w", err)
 	}
