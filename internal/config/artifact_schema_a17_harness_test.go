@@ -161,6 +161,14 @@ func TestU223A17_ContractFormatRequiresStringYAMLTag(t *testing.T) {
 			yaml: "contract_format: !!int \"1\"\nartifact_schema: 1\n",
 		},
 		{
+			name: "fractional artifact schema",
+			yaml: "contract_format: \"1\"\nartifact_schema: 1.9\n",
+		},
+		{
+			name: "string artifact schema",
+			yaml: "contract_format: \"1\"\nartifact_schema: \"1\"\n",
+		},
+		{
 			name: "merge key with numeric contract format",
 			yaml: "<<: {contract_format: 1}\nartifact_schema: 1\n",
 		},

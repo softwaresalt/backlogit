@@ -242,7 +242,7 @@ func decodeArtifactSchemaRecord(data []byte) (ArtifactSchemaRecord, error) {
 			err,
 		)
 	}
-	if err := requireStringContractFormatNode(data); err != nil {
+	if err := requireArtifactSchemaRecordScalarNodes(data); err != nil {
 		return ArtifactSchemaRecord{}, err
 	}
 	if err := validateArtifactSchemaRecordLenient(record); err != nil {
@@ -251,7 +251,7 @@ func decodeArtifactSchemaRecord(data []byte) (ArtifactSchemaRecord, error) {
 	return record, nil
 }
 
-func requireStringContractFormatNode(data []byte) error {
+func requireArtifactSchemaRecordScalarNodes(data []byte) error {
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return fmt.Errorf(
@@ -271,17 +271,26 @@ func requireStringContractFormatNode(data []byte) error {
 		return nil
 	}
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		if mapping.Content[i].Value != "contract_format" {
-			continue
+		key := mapping.Content[i].Value
+		value := mapping.Content[i+1]
+		switch key {
+		case "contract_format":
+			if value.Tag != "!!str" {
+				return fmt.Errorf(
+					"invalid workspace contract_format YAML tag %q: %w",
+					value.Tag,
+					ErrWorkspaceSchemaUnsupported,
+				)
+			}
+		case "artifact_schema":
+			if value.Tag != "!!int" {
+				return fmt.Errorf(
+					"invalid workspace artifact_schema YAML tag %q: %w",
+					value.Tag,
+					ErrWorkspaceSchemaUnsupported,
+				)
+			}
 		}
-		if mapping.Content[i+1].Tag != "!!str" {
-			return fmt.Errorf(
-				"invalid workspace contract_format YAML tag %q: %w",
-				mapping.Content[i+1].Tag,
-				ErrWorkspaceSchemaUnsupported,
-			)
-		}
-		return nil
 	}
 	return nil
 }
