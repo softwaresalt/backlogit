@@ -225,3 +225,9 @@ required by the governed protocol.
 * Runtime follow-up from task review: execute the Unix no-follow artifact
   schema reader path on a Unix runner; Windows runtime passed
 * No release tag is part of `224-S`
+* Final whole-branch remediation also closed effective `bug_level` schema
+  admission, stale create-cache, bulk ID-cache, recovery-before-gate,
+  selective-global versus bulk-global, and C-under-B archive lock-order
+  findings
+* Final current-source implementation review before PR readiness is `READY` at
+  `b8fb070f`, P0/P1/P2/P3 = `0/0/0/0`
