@@ -1654,8 +1654,9 @@ func AutoArchive(ctx context.Context, database *sql.DB, ws *Workspace, policy *A
 		return 0, nil
 	}
 
+	bufferedCtx := hooks.WithBufferedPostHooks(ctx)
 	lockedCtx, targets, snapshots, release, err := lockAutoArchiveSet(
-		ctx,
+		bufferedCtx,
 		database,
 		ws,
 		terminalSet,
@@ -1666,7 +1667,6 @@ func AutoArchive(ctx context.Context, database *sql.DB, ws *Workspace, policy *A
 	}
 	stashQueue := &archiveStashQueue{}
 	lockedCtx = withArchiveStashQueue(lockedCtx, stashQueue)
-	lockedCtx = hooks.WithBufferedPostHooks(lockedCtx)
 
 	count := 0
 	var archiveErr error
@@ -1691,17 +1691,18 @@ func AutoArchive(ctx context.Context, database *sql.DB, ws *Workspace, policy *A
 	}
 	unlockErr := release()
 	if archiveErr != nil {
-		hooks.DiscardBufferedPostHooks(lockedCtx)
+		hooks.DiscardBufferedPostHooks(bufferedCtx)
 		return 0, fmt.Errorf(
 			"auto-archive eligible set: %w",
 			errors.Join(archiveErr, rollbackErr, unlockErr),
 		)
 	}
-	hooks.FlushBufferedPostHooks(lockedCtx, ws.HookRunner)
-	stashQueue.run(ctx, ws)
 	if unlockErr != nil {
+		hooks.DiscardBufferedPostHooks(bufferedCtx)
 		return count, fmt.Errorf("auto-archive eligible set: release aggregate locks: %w", unlockErr)
 	}
+	hooks.FlushBufferedPostHooks(bufferedCtx, ws.HookRunner)
+	stashQueue.run(ctx, ws)
 	return count, nil
 }
 

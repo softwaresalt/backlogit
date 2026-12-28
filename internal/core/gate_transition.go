@@ -106,6 +106,13 @@ func UpdateArtifactWithGate(ctx context.Context, ws *Workspace, id string, updat
 	}()
 	ctx = lockedCtx
 
+	itemLogCtx, itemLogUnlock, err := lockItemLogsSorted(ctx, ws, []string{id})
+	if err != nil {
+		return nil, nil, fmt.Errorf("lock artifact update %s item log: %w", id, err)
+	}
+	defer itemLogUnlock()
+	ctx = itemLogCtx
+
 	artifactCtx, artifactUnlock, err := lockArtifactMutations(ctx, ws, []string{id})
 	if err != nil {
 		return nil, nil, fmt.Errorf("lock artifact update %s: %w", id, err)

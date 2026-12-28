@@ -1782,7 +1782,12 @@ func AddItemToShipment(ctx context.Context, ws *Workspace, shipmentID, itemID st
 	if err != nil {
 		return err
 	}
-	if err := preflightArtifactSchemaScope(ctx, ws, lockIDs); err != nil {
+	presentIDs, err := preflightPresentArtifactSchemaScopeIDs(ctx, ws, lockIDs)
+	if err != nil {
+		return fmt.Errorf("discover present add item %s to shipment %s artifact schemas: %w", itemID, shipmentID, err)
+	}
+	preflightIDs := uniqueNonEmptyStrings(append([]string{shipmentID, itemID}, presentIDs...))
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightIDs); err != nil {
 		return fmt.Errorf("preflight add item %s to shipment %s artifact schemas: %w", itemID, shipmentID, err)
 	}
 	if shipmentMutationBlocked(shipment.Status) {
@@ -1905,7 +1910,12 @@ func ReturnBlockedItem(ctx context.Context, ws *Workspace, shipmentID, itemID, r
 	if err != nil {
 		return fmt.Errorf("reload shipment %s under aggregate locks: %w", shipmentID, err)
 	}
-	if err := preflightArtifactSchemaScope(ctx, ws, lockIDs); err != nil {
+	presentIDs, err := preflightPresentArtifactSchemaScopeIDs(ctx, ws, lockIDs)
+	if err != nil {
+		return fmt.Errorf("discover present return item %s from shipment %s artifact schemas: %w", itemID, shipmentID, err)
+	}
+	preflightIDs := uniqueNonEmptyStrings(append([]string{shipmentID, itemID}, presentIDs...))
+	if err := preflightArtifactSchemaScope(ctx, ws, preflightIDs); err != nil {
 		return fmt.Errorf("preflight return item %s from shipment %s artifact schemas: %w", itemID, shipmentID, err)
 	}
 	if shipment.ArtifactType != "shipment" {

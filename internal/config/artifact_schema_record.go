@@ -112,7 +112,7 @@ func readEncodedArtifactSchema(workspacePath string) (int, error) {
 		return 0, fmt.Errorf("parse config for workspace artifact schema requirement: %w", err)
 	}
 	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
-		return 1, nil
+		return 0, fmt.Errorf("workspace config must be a mapping document: %w", blerrors.ErrValidation)
 	}
 	mapping := document.Content[0]
 	bugLevelCount := 0
@@ -137,13 +137,25 @@ func readEncodedArtifactSchema(workspacePath string) (int, error) {
 		if mapping.Content[i].Value != "bug_level" {
 			continue
 		}
-		value := mapping.Content[i+1]
+		value, err := resolveBugLevelScalar(mapping.Content[i+1])
+		if err != nil {
+			return 0, err
+		}
+		if value.Tag == "!!null" {
+			return 1, nil
+		}
 		if value.Kind != yaml.ScalarNode {
 			return 0, fmt.Errorf("bug_level must be an integer or N-schemaM: %w", blerrors.ErrValidation)
 		}
 		if value.Tag == "!!int" {
 			level := 0
-			if err := value.Decode(&level); err != nil || level <= 0 || (level != 2 && level != 3) {
+			if err := value.Decode(&level); err != nil || level < 0 {
+				return 0, fmt.Errorf("parse workspace bug_level %q: %w", value.Value, blerrors.ErrValidation)
+			}
+			if level == 0 {
+				return 1, nil
+			}
+			if level != 2 && level != 3 {
 				return 0, fmt.Errorf("parse workspace bug_level %q: %w", value.Value, blerrors.ErrValidation)
 			}
 			return 1, nil
@@ -165,6 +177,22 @@ func readEncodedArtifactSchema(workspacePath string) (int, error) {
 		return schema, nil
 	}
 	return 1, nil
+}
+
+func resolveBugLevelScalar(node *yaml.Node) (*yaml.Node, error) {
+	visited := make(map[*yaml.Node]struct{})
+	current := node
+	for current != nil && current.Kind == yaml.AliasNode {
+		if _, seen := visited[current]; seen || current.Alias == nil {
+			return nil, fmt.Errorf("bug_level alias must resolve to a supported scalar: %w", blerrors.ErrValidation)
+		}
+		visited[current] = struct{}{}
+		current = current.Alias
+	}
+	if current == nil || current.Kind != yaml.ScalarNode {
+		return nil, fmt.Errorf("bug_level must be an integer or N-schemaM: %w", blerrors.ErrValidation)
+	}
+	return current, nil
 }
 
 type artifactSchemaRecordOpener func(workspacePath, name string) (*os.File, error)

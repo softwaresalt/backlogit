@@ -1124,7 +1124,13 @@ func TestReview_ProfileBStoragePathAllowList(t *testing.T) {
 	for _, c := range refused {
 		t.Run("refused_"+strings.ReplaceAll(c.path, "/", "_"), func(t *testing.T) {
 			repo := custExecNewRepo(t)
-			custExecWrite(t, repo.root, c.path, "content\n")
+			content := "content\n"
+			if c.path == ".backlogit/config.yaml" {
+				raw, err := os.ReadFile(filepath.Join(repo.root, c.path))
+				require.NoError(t, err)
+				content = string(raw) + "\n# custody allow-list test change\n"
+			}
+			custExecWrite(t, repo.root, c.path, content)
 			spec := custodyReviewUntrackedCandidate(c.path, "stage", "stage_artifact")
 			spec.ChangeKind = c.change
 			preview, err := PreviewCustodyCandidates(ctx, repo.ws, custExecPreviewOpts(repo, spec))

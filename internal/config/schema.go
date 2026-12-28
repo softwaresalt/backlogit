@@ -119,11 +119,17 @@ func (c *WorkspaceConfig) UnmarshalYAML(node *yaml.Node) error {
 	}
 	if mapping.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(mapping.Content); i += 2 {
-			if mapping.Content[i].Value != "bug_level" || mapping.Content[i+1].Kind != yaml.ScalarNode {
+			if mapping.Content[i].Value != "bug_level" {
 				continue
 			}
 
-			value := mapping.Content[i+1]
+			value, err := resolveBugLevelScalar(mapping.Content[i+1])
+			if err != nil {
+				return err
+			}
+			if value.Tag == "!!null" {
+				break
+			}
 			if value.Tag != "!!str" {
 				continue
 			}
