@@ -7,7 +7,16 @@ description: "Multi-phase installation workflow that composes harness primitives
 
 Compose and install a complete agent harness into a target workspace. Uses the workspace profile from the workspace-discovery skill to customize universal templates for the target environment's specific technology stack, conventions, and workflow requirements.
 
-gsd operates as a globally-installed tool. Templates are read from the gsd home directory; only generated harness artifacts are written to the target workspace. The target workspace never contains gsd engine files — only the output artifacts it needs to function.
+GSD operates from the target workspace's own root `.bin/` directory. Templates
+and schemas are read from that workspace-local bundle (or a trusted development
+source checkout) without extracting an engine tree. Generated harness
+artifacts, tool executables, configuration, and mutable state are owned by the
+same workspace. `GSD_HOME`, `gsd home`, and user-home lookup are legacy
+compatibility behavior, not normal discovery.
+
+In this document, command examples shown as `gsd <subcommand>` are semantic
+CLI examples. When executing them in a normal workspace, invoke the owned
+executable explicitly (`./.bin/gsd` or `.\.bin\gsd.exe`).
 
 ## When to Use
 
@@ -15,8 +24,14 @@ Invoke this skill after workspace-discovery has produced a profile, or let the A
 
 ## Inputs
 
-* `gsd_home`: (Required) Path to the gsd installation — either a pre-built versioned release archive (`gsd-assets-v<version>.zip`, or `gsd-assets.zip`, or a directory containing `gsd.exe`/`gsd` + `gsd-assets-v<version>.zip`) or a source repository directory (containing `templates/` and `schemas/`). Resolved by the invoking agent via the single canonical compatibility policy: `GSD_HOME` env var → `gsd home` CLI → `{workspace_path}/.gsd/runtime-manifest.json` active `bundle_path` (`gsd-assets-v<version>.zip`, verified against `version.Version`) → `{workspace_path}/.gsd/gsd-assets.zip` → `~/.gsd/gsd-assets.zip` → `~/.gsd/`, failing closed on corrupt/mismatched `runtime-manifest.json` (`ErrRuntimeManifestInvalid` / `ErrBundleVersionMismatch`) or uncommitted `activation-intent.json` (`ErrActivationRecoveryRequired`).
-* `workspace_path`: (Required) Absolute path to the target workspace root. Must be a different directory from `gsd_home`.
+* `gsd_home`: (Required) Workspace-local source of templates and schemas.
+  Prefer `{workspace_path}/.bin` or its versioned `gsd-assets*.zip`. A trusted
+  source checkout is valid for GSD development. Existing explicit `GSD_HOME`,
+  `gsd home`, `.gsd/`, and user-home resolution remain compatibility paths and
+  fail closed on invalid runtime manifests or recovery state.
+* `workspace_path`: (Required) Absolute path to the target workspace root. For
+  normal consumers, `gsd_home` is inside this root (under `.bin/`). Source-tree
+  self-install rules remain a special GSD-development case.
 * `profile_path`: (Required) Path to workspace profile YAML (typically `{workspace_path}/.gsd/workspace-profile.yaml`).
 * `preset`: (Optional, default `standard`) One of `starter`, `standard`, or `full`. Presets define the default primitive set and capability-pack defaults.
 * `primitives`: (Optional) Comma-separated list of primitive numbers (1-10) to install. Defaults to the selected preset.
@@ -46,7 +61,11 @@ Verify the `gsd_home` bundle or directory contains the expected structure withou
 
 If any are missing, halt and report the issue. The gsd installation may be corrupt or incomplete.
 
-Verify that `workspace_path` is NOT inside `gsd_home` and vice versa. If `workspace_path` equals `gsd_home` (same directory), do **not** halt immediately — flag for self-install evaluation and continue to load the workspace profile in Step 1.1 first. The self-install mode decision requires the profile and is evaluated in Step 1.1b.
+Enforce containment: the resolved `gsd_home` is allowed when it is
+workspace-local (normally `.bin/`) or is the explicitly selected trusted GSD
+source checkout. Never traverse or write into a user-home installation during
+the normal path. Preserve the separate self-install handling for the GSD
+source repository.
 
 All template reads in subsequent phases read from `templates/...` via `gsd bundle read <entry-path> --gsd-home {gsd_home}` (or direct file reads when `gsd_home` is an unpacked source checkout). All artifact writes use `{workspace_path}` as the base path.
 
@@ -183,7 +202,7 @@ Derive all template variables from the profile. The variable resolution table de
 | `{{CI_RUNNER_OS}}` | `ubuntu-latest` (regular CI is Linux-only per `ci.linux_only`; cross-OS lives in release-tag workflows) | `ubuntu-latest` | `ubuntu-latest` | `ubuntu-latest` |
 | `{{CI_DEFAULT_BRANCH}}` | The target workspace's actual default branch name, used for the `on: push:`/`on: pull_request:` trigger filters in `templates/ci/ci.yml.tmpl` (109.014-T / Gate C follow-up: those triggers must not hard-code `main`, or the workflow never starts at all for a `master`/`trunk`-default repo, making the CI backstop non-functional regardless of `resolveDefaultBranch` in `internal/verifyworkspace/verify.go`). Resolve deterministically: prefer `git symbolic-ref refs/remotes/origin/HEAD --short 2>/dev/null` (strip the `origin/` prefix) or, when a `gh`-authenticated remote is available, `gh repo view --json defaultBranchRef -q .defaultBranchRef.name`. **Never guess `main` when both resolution methods fail** (Copilot review finding on PR #302, thread PRRT_kwDORzpWpM6W0M_t): silently defaulting to `main` for a `master`/`trunk`-default repo whose default branch genuinely could not be resolved would install a workflow that never triggers on that repo's actual default branch at all — a strictly worse, silent, total disablement of the CI backstop (and every other CI job in the file), not merely a missed edge case. Instead, when neither method resolves a name, **halt installation** and prompt the operator to supply the actual default branch explicitly (e.g. re-run with network/`gh` auth available, or provide the value directly) rather than proceeding with an unresolved/guessed value. | `main` | `main` | `main` |
 | `{{CI_SETUP_STEPS}}` | Per-ecosystem toolchain setup steps (checkout + SDK + dependency install) | _(cargo/rust setup)_ | _(node setup)_ | _(python + uv setup)_ |
-| `{{CI_GSD_INSTALL_COMMAND}}` | The `topology-check` job's own `gsd` install step (109.014-T / Gate C) — independent of the target repo's primary ecosystem. Resolve the published `gsd` package/binary install for every ordinary consuming workspace, regardless of `languages.primary`; resolve `go build -o gsd.exe ./cmd/gsd` **only** for the self-hosting exception where the workspace being installed onto **is** the `gsd` source repo itself (detected via `go.mod` module `github.com/softwaresalt/GSD` — a deterministic, fail-closed check: read the file, and if it is missing, unreadable, or does not match, resolve the ordinary consumer install path). Never leave this placeholder unresolved: every workspace resolves to one of these two fixed commands. | `gsd install` | `gsd install` | `go build -o gsd.exe ./cmd/gsd` (self-hosting dogfood exception) or consumer `gsd` binary install |
+| `{{CI_GSD_INSTALL_COMMAND}}` | The `topology-check` job's own GSD materialization step (109.014-T / Gate C). Ordinary consuming workspaces must place the pinned `gsd` executable and asset bundle in the checkout's `.bin/` directory and invoke that path; a package-manager/global install is compatibility-only. Resolve a local source build for the self-hosting exception where `go.mod` identifies `github.com/softwaresalt/GSD`. Never leave the placeholder unresolved. | materialize verified GSD release into `.bin/` | materialize verified GSD release into `.bin/` | `go build -o ./.bin/gsd.exe ./cmd/gsd` (self-hosting dogfood exception; build the bundle separately) or workspace-local consumer materialization |
 | `{{PRE_PUSH_ENABLED}}` | `local_gating.pre_push_enabled` (whether the pre-push hook artifact is generated; hook stays opt-in) | `true` | `true` | `true` |
 | `{{PRE_PUSH_GATES}}` | `local_gating.pre_push_gates` (ordered gate list the hook runs) | `test, lint, format, build` | `test, lint, format, typecheck` | `test` |
 
@@ -524,13 +543,17 @@ The anchor review route is always object-shaped (`model_provider`, `model_family
 
 | Template Variable | Source | Default | Description |
 |---|---|---|---|
-| `{{COPILOT_EXE_PATH}}` | `config.ai_tools.copilot_cli.exe_path` | `copilot` | Path to the Copilot CLI executable only (no arguments); resolved into `start.ps1` and `start.sh` |
+| `{{COPILOT_EXE_PATH}}` | `config.ai_tools.copilot_cli.exe_path` | `copilot` (legacy current schema default) | Path to the Copilot CLI executable only (no arguments); prefer `.bin/copilot` or `.bin/copilot.exe`. The bare default remains a current compatibility behavior, not a sandbox-local requirement |
 | `{{COPILOT_CLI_ARGS_PS1}}` | `config.ai_tools.copilot_cli.args` | (empty) | Comma-separated, PowerShell-quoted array literal contents baked into `start.ps1`'s `$copilotArguments = @(...)` (e.g. `"--remote"`), always passed before the operator's own argv |
 | `{{COPILOT_CLI_ARGS_SH}}` | `config.ai_tools.copilot_cli.args` | (empty) | Space-separated, POSIX-quoted array literal contents baked into `start.sh`'s `copilot_arguments=(...)` (e.g. `"--remote"`) |
 | `{{ENABLED_SIDECARS_PS1}}` | Derived from enabled capability packs | `"backlogit", "engram", "kbdb"` | Comma-separated, PowerShell-quoted array literal contents baked into `start.ps1`'s `$enabledSidecars = @(...)`, naming which sidecar syncs the script performs before launch. Include `"backlogit"` when the `backlogit` pack is selected, `"engram"` when `agent-engram` is selected, `"kbdb"` when `kbdb` is selected (a legacy `"graphtor-docs"` entry is still honored by the startup scripts as an alias for `"kbdb"`). A capability pack not selected is simply omitted -- its sidecar sync is skipped entirely rather than probed. |
 | `{{ENABLED_SIDECARS_SH}}` | Derived from enabled capability packs | `"backlogit" "engram" "kbdb"` | Space-separated, POSIX-quoted array literal contents baked into `start.sh`'s `enabled_sidecars=(...)`, same semantics as `{{ENABLED_SIDECARS_PS1}}` |
 
-Resolution order: (1) operator `.gsd/config.yaml` `ai_tools.copilot_cli.exe_path` → (2) schema default `copilot` (expects it on PATH).
+Resolution order: (1) operator `.gsd/config.yaml`
+`ai_tools.copilot_cli.exe_path` → (2) an existing workspace-root `.bin/`
+executable → (3) current schema default `copilot` as legacy compatibility
+(may use PATH). New sandbox-local documentation must show an explicit `.bin/`
+path rather than the fallback.
 `exe_path` must be an executable path only. The generated scripts validate this at runtime.
 
 **Capability-Pack Variables** (derived from `capability_packs` and integration signals in the profile):
@@ -852,7 +875,7 @@ Example overlay target map for `agent-engram`:
 * legacy editor-local MCP settings still reference kbdb tool names (compatibility fallback only)
 * `.kbdb/` directory present at workspace root, OR `.kbdb/config/sources.yaml` or `.kbdb/config/` exists
 * `AGENTS.md` or agent files reference kbdb tool names (`search_local_docs`, `search_semantic`, `research_topic`, `get_status`)
-* `kbdb` binary present on PATH or at `.kbdb/bin/`
+* `kbdb` binary present under `.bin/`; PATH and `.kbdb/bin/` are legacy compatibility signals
 
 **Recommendation logic**: Recommend when `kbdb.mcp_configured: true` OR `kbdb.detected: true` in the workspace profile (legacy `graphtor_docs.*` keys are read as a fallback).
 
@@ -876,7 +899,7 @@ This is the only pack in the current instruction set that produces a workspace-s
 | Variable | Resolution Order | Example |
 |---|---|---|
 | `{{KBDB_SOURCES_PATH}}` | 1. Check `.kbdb/config/sources.yaml`; 2. Check `.kbdb/sources.yaml`; 3. Legacy: `.graphtor/config/sources.yaml` or `.graphtor/sources.yaml`; 4. Default: `.kbdb/config/sources.yaml` | `.kbdb/config/sources.yaml` |
-| `{{KBDB_BINARY_PATH}}` | 1. `kbdb` on PATH (`which kbdb`); 2. `.kbdb/bin/kbdb.exe` or `.kbdb/bin/kbdb`; 3. Legacy: `graphtor` on PATH or `.graphtor/bin/graphtor-docs(.exe)`; 4. Default: `kbdb` (assumes PATH) | `.kbdb/bin/kbdb.exe` |
+| `{{KBDB_BINARY_PATH}}` | 1. `.bin/kbdb.exe` or `.bin/kbdb`; 2. configured workspace-local path; 3. legacy PATH / `.kbdb/bin/` / `graphtor`; 4. bare `kbdb` only as an explicitly labeled compatibility fallback | `.bin/kbdb.exe` |
 
 After resolution, verify no `{{...}}` remain in the rendered file before recording the artifact checksum.
 
@@ -1092,7 +1115,14 @@ Generate instruction files. These use `applyTo` patterns to scope their rules:
    Core protocol (always installed): install `strict-safety.instructions.md` and use it as the authoritative reference for `ProposedAction`, `ActionRisk`, `ActionResult`, approval routing, and risky-work legibility.
    Core protocol (always installed): install `release-observability.instructions.md` and use it as the authoritative reference for monitoring plans, pre-deploy audits, observation windows, and rollback trigger discipline.
    Core protocol (always installed): install `adversarial-review.instructions.md` and use it as the authoritative reference for multi-model dispatch, consensus assembly, confidence tiers, and remediation queue structure.
-   When `kbdb` is enabled, install `kbdb.instructions.md` and use it as the authoritative reference for indexed local documentation search, semantic retrieval, doc-graph traversal, and server lifecycle workflows. Resolve `{{KBDB_SOURCES_PATH}}` from the workspace profile's `kbdb.sources_path` (legacy fallback `graphtor_docs.sources_path`, defaulting to `.kbdb/config/sources.yaml`) and `{{KBDB_BINARY_PATH}}` from `kbdb.binary_path` when present; otherwise fall back to `kbdb` on PATH and then `.kbdb/bin/kbdb.exe` or `.kbdb/bin/kbdb`, with final default `kbdb` (assumes PATH).
+   When `kbdb` is enabled, install `kbdb.instructions.md` and use it as the
+   authoritative reference for indexed local documentation search, semantic
+   retrieval, doc-graph traversal, and server lifecycle workflows. Resolve
+   `{{KBDB_SOURCES_PATH}}` from `kbdb.sources_path` (legacy
+   `graphtor_docs.sources_path`; default `.kbdb/config/sources.yaml`).
+   Resolve `{{KBDB_BINARY_PATH}}` from the same workspace, preferring
+   `.bin/kbdb(.exe)` and treating PATH, `.kbdb/bin/`, and `graphtor` as
+   compatibility fallbacks.
 
 5. **Two-agent model instructions** (conditional — auto-detected): When both `_stage.agent.md` and `_ship.agent.md` are being installed (indicating the two-agent Stage/Ship workflow model), install `role-enforcement.instructions.md` from `role-enforcement.instructions.md.tmpl`. This instruction defines the pre-mutation check protocol that teaches each agent to self-check against its own `## Role Boundary (NON-NEGOTIABLE)` table before executing tool calls. Skip this instruction when only one agent (or neither) is installed — role enforcement is only meaningful in the two-agent model.
 
@@ -1124,12 +1154,13 @@ Otherwise:
 4. **Resolve backlog template variables** from the registry into all templates
 5. **Add the backlog MCP server** to the tools list in all agent definitions that interact with the backlog
 6. **Preserve the registry launcher runtime contract**: native-binary registries
-   (for example backlogit) use their binary directly; JavaScript-engine
-   registries (for example backlog-md) use `bunx` and therefore require Bun and
-   `bunx` on `PATH`. Use `bunx --bun` only when the specific package has been
+   (for example backlogit) use the workspace-local binary under `.bin/`;
+   JavaScript-engine registries (for example backlog-md) use the
+   workspace-local `.bin/bunx` launcher. Use `--bun` only when the specific package has been
    verified to initialize under the Bun runtime; otherwise retain bare `bunx`
    and document that Node may still be required because package shebangs can
-   delegate to Node.
+   delegate to Node. PATH lookup is legacy compatibility, not the preferred
+   dependency contract.
 
 If no backlog tool is detected:
 
@@ -1385,7 +1416,9 @@ Both scripts redirect AI tool state to workspace-local hidden directories (`.cop
 
 Resolve `{{COPILOT_EXE_PATH}}`:
 - From `config.ai_tools.copilot_cli.exe_path` if present in `.gsd/config.yaml`
-- Otherwise default to `copilot` (expects the executable on PATH)
+- Otherwise prefer `<workspace>/.bin/copilot(.exe)` when present
+- Otherwise retain the schema default `copilot` as explicitly labeled legacy
+  PATH compatibility
 
 Resolve `{{COPILOT_CLI_ARGS_PS1}}`/`{{COPILOT_CLI_ARGS_SH}}` from `config.ai_tools.copilot_cli.args`
 if present (each entry rendered as a quoted array-literal element in the target
@@ -1500,23 +1533,23 @@ ensure the workspace `.gitignore` contains entries for agent lock files:
    * `**/.*.lock`
 3. Record this action in the manifest so the tuner can detect if it was removed
 
-#### Step 3.2c: Write VS Code User Settings
+#### Step 3.2c: Prefer Workspace Discovery; User Settings Are Legacy-Only
 
-When `vscode.detected` is true in the workspace profile, automatically apply the
-gsd agent discovery settings to the **VS Code user settings file** so
-GitHub Copilot in VS Code can locate the gsd agents and prompts from any
-workspace without manual configuration.
+When `vscode.detected` is true, prefer the installed workspace roots
+`.github/agents/`, `.github/skills/`, and `.github/prompts/` and any
+workspace-scoped client configuration. Do not write user settings as part of a
+normal sandbox-local installation.
 
-> **User settings, not workspace settings.** gsd is a global tool. The
-> Auto-MergeInstall and Auto-Tune agents must be reachable from every
-> workspace, not just the one they are being installed into. Write to user
-> settings — never to the target workspace's `.vscode/settings.json`.
+> **Legacy compatibility only.** `gsd setup-vscode` and the historical
+> procedure below write outside the workspace to VS Code user settings. They
+> are not a sandbox-compliant install and require a separate, explicit operator
+> request. Never auto-run or represent that path as recommended.
 
 > **Resolved paths only — no tilde.** `~` is not expanded in VS Code JSON
 > settings path keys on Windows. Always use the absolute path returned by
 > `gsd home`.
 
-**Detect the user settings path from the platform:**
+**Historical compatibility procedure (do not use by default):**
 
 | Platform | User settings path |
 |---|---|
@@ -1551,7 +1584,9 @@ Never use `~` in the resulting path string.
 7. **Record this action** in the manifest under a `vscode_settings` key so the
    tuner can detect if the entries were removed from user settings
 
-When `vscode.detected` is false, skip this step entirely.
+For normal installs, record that workspace-owned discovery is in use and
+perform no user-home write. When `vscode.detected` is false, skip this step
+entirely.
 
 #### Step 3.3: Write Installation Manifest
 

@@ -7,7 +7,13 @@ description: "Discover target workspace technology stack, conventions, build too
 
 Scan a target workspace to produce a structured workspace profile that drives harness template composition. The profile captures everything the installer needs to customize agents, skills, instructions, and policies for the target environment.
 
-This skill is invoked from the globally-installed gsd tool and operates read-only against the target workspace (aside from writing the profile output). It does not require gsd to be installed in the target workspace.
+Invoke this skill from the target workspace's own GSD executable under the
+root `.bin/` directory. Discovery is read-only (aside from writing the profile)
+and all reads, writes, and tool discovery remain bounded to that workspace.
+
+Command names in this skill are semantic examples. Prefer explicit
+workspace-local executables under `.bin/`; PATH or user-home discovery is
+legacy compatibility evidence, never the recommended execution path.
 
 ## When to Use
 
@@ -251,7 +257,7 @@ Detect whether the workspace is configured for kbdb (formerly `graphtor-docs`) o
 | `.kbdb/` directory exists at the workspace root | Workspace has a kbdb installation or persistent index state |
 | `.kbdb/config/sources.yaml` or `.kbdb/config/` directory exists | kbdb source index is configured |
 | `.mcp.json` (workspace root, canonical shared config) or legacy editor settings reference `kbdb` or known kbdb tool names (`search_local_docs`, `search_semantic`, `research_topic`, `traverse_doc_links`, `list_sources`, `get_chunk_by_id`, `get_document`, `get_status`) | MCP server likely configured for the workspace |
-| `kbdb` binary is present on PATH or at `.kbdb/bin/` | Binary installation confirmed |
+| `kbdb` binary is present at `.bin/` (legacy: PATH or `.kbdb/bin/`) | Binary installation confirmed; `.bin/` is preferred |
 | Existing `AGENTS.md` / `.github/copilot-instructions.md` references kbdb, indexed local docs, or kbdb MCP tool names | Harness may already be partially woven for kbdb |
 
 Legacy `.graphtor/` state, `graphtor-docs` references, and a retained `graphtor_docs{}` profile block are tolerated as legacy aliases for `kbdb`: treat them as kbdb signals and record the result under `kbdb{}`.
@@ -374,8 +380,8 @@ Detect installed backlog management tools by scanning for their workspace marker
 For each detected tool, also check:
 
 * MCP server configuration in VS Code settings (`.vscode/settings.json` → `mcpServers`)
-* CLI binary availability (run `which backlogit` or `which backlog` or
-  `bunx backlog-md --version`)
+* CLI binary availability (probe workspace-local `.bin/` first; PATH is only a
+  demoted compatibility signal, never the recommended source)
 * Package dependencies (`go.mod` for backlogit, `package.json` for backlog-md)
 * JavaScript MCP launcher runtime prerequisites: Bun and `bunx` must be on
   `PATH`; if a package is launched with bare `bunx` rather than verified
@@ -422,6 +428,12 @@ Detect which AI coding environments are present in the workspace so the installe
 | `.vscode/settings.json` exists | VS Code settings already configured |
 | `.vscode/extensions.json` exists | VS Code extension recommendations present |
 
+Workspace-local discovery is preferred. Do not inspect user-home settings as
+part of a normal sandbox-local install. Prefer `.vscode/settings.json` and
+installed `.github/` artifacts as current workspace evidence. Legacy installations may retain the
+following compatibility observations, but they must never be required to
+operate the workspace:
+
 When VS Code is detected:
 
 1. Determine the platform-appropriate **user settings path**:
@@ -442,9 +454,10 @@ vscode:
   has_agent_settings: true|false   # true when gsd agent entries already present in user settings
 ```
 
-Also detect the operator's AI CLI environment(s) so `gsd install` can default its `register` phase.
-Scan for `copilot`, `claude`, and `codex` on `PATH`, and note VS Code from the
-signals above. Record the primary environment as the `register`-phase default,
+Also detect the operator's workspace-local AI CLI environment(s) under `.bin/`
+so `gsd install` can retain compatibility metadata. PATH discovery is a
+legacy fallback, and the recommended `register` default is `none`. Record the
+primary environment as the compatibility registration default,
 preferring an explicit operator
 choice, then the strongest detected CLI, then `vscode`, then `copilot-cli`:
 

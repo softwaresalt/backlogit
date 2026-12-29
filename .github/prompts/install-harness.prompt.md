@@ -1,12 +1,14 @@
 ---
-description: "Install a complete agent harness into a target workspace from the global gsd installation"
+description: "Install a complete agent harness from the current workspace's local GSD bundle"
 agent: Auto-MergeInstall
 argument-hint: "workspace=<target-path> [preset=starter|standard|full] [primitives=1,2,3,4,5,6,7,8,9,10] [capability_packs=agent-engram,backlogit,kbdb]"
 ---
 
 # Install Harness
 
-gsd is installed globally and generates harness artifacts into a target workspace. The target workspace receives only the generated output — not the gsd engine itself.
+GSD runs from the current workspace's root `.bin/` directory and generates
+workspace-owned harness artifacts. The bundle is read in place; no global
+engine or user-home state is part of the normal path.
 
 ## Inputs
 

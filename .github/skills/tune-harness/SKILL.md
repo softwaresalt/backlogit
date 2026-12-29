@@ -7,7 +7,10 @@ description: "Maintenance and tuning workflow that iteratively adapts an install
 
 Analyze an installed agent harness against the current workspace state, detect drift, and propose targeted updates to keep the harness aligned with codebase evolution. Tuning is a non-destructive process: it proposes changes for review rather than silently overwriting artifacts.
 
-gsd operates as a globally-installed tool. Templates for regenerating artifacts are read from the gsd home directory; only updated harness artifacts are written to the target workspace.
+GSD tuning runs from the current workspace's local `.bin/` executable and
+bundle. Updated templates may also come from an explicitly selected trusted
+source checkout during GSD development, but normal tuning never requires or
+writes to a shared global/user-home installation.
 
 ## When to Use
 
@@ -25,7 +28,10 @@ Invoke this skill periodically or when significant codebase changes occur:
 
 ## Inputs
 
-* `gsd_home`: (Required) Path to the gsd installation — either a pre-built versioned release archive (`gsd-assets-v<version>.zip`, or `gsd-assets.zip`, or a directory containing `gsd.exe`/`gsd` + `gsd-assets-v<version>.zip`) or a source repository directory (containing `templates/` and `schemas/`). Resolved by the invoking agent via the single canonical compatibility policy: `GSD_HOME` env var → `gsd home` CLI → `{workspace_path}/.gsd/runtime-manifest.json` active `bundle_path` (`gsd-assets-v<version>.zip`, verified against `version.Version`) → `{workspace_path}/.gsd/gsd-assets.zip` → `~/.gsd/gsd-assets.zip` → `~/.gsd/`, failing closed on corrupt/mismatched `runtime-manifest.json` (`ErrRuntimeManifestInvalid` / `ErrBundleVersionMismatch`) or uncommitted `activation-intent.json` (`ErrActivationRecoveryRequired`).
+* `gsd_home`: (Required) Preferred `{workspace_path}/.bin` or a versioned Zip
+  inside it. A trusted source checkout is valid for GSD development.
+  Explicit `GSD_HOME`, `gsd home`, `.gsd/`, and user-home resolution are
+  retained compatibility paths only.
 * `workspace_path`: (Required) Absolute path to the target workspace root.
 * `scope`: (Optional) Comma-separated list of tune targets: `instructions`, `agents`, `skills`, `policies`, `constitution`, `all`. Defaults to `all`.
 * `auto_apply`: (Optional, default false) When true, apply proposed changes without interactive review. `auto_apply` only covers file updates; it does not authorize committing or pushing those changes, especially not to the repository's default branch.
@@ -113,7 +119,7 @@ Treat every schema-bearing workspace artifact as a versioned contract, not just 
 Run deterministic verification before interpreting contract state:
 
 ```text
-gsd verify-workspace --workspace {workspace_path} --gsd-home {gsd_home} --json
+./.bin/gsd verify-workspace --workspace {workspace_path} --gsd-home ./.bin --json
 ```
 
 Treat the verifier's JSON report as the authoritative structured input for this step. In particular, consume:
