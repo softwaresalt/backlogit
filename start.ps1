@@ -168,7 +168,7 @@ function Resolve-ContainedStateDirectory {
     if (-not $created.PSIsContainer -or (($created.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
         throw "Refusing symlink or reparse point in ${VariableName}: $candidate"
     }
-    Assert-TrustedDirectoryAncestors -Path (Split-Path -LiteralPath $candidate -Parent) -Label $VariableName
+    Assert-TrustedDirectoryAncestors -Path (Split-Path -Path $candidate -Parent) -Label $VariableName
     return $candidate
 }
 
@@ -223,7 +223,7 @@ function Resolve-TrustedExecutable {
             (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
             continue
         }
-        Assert-TrustedDirectoryAncestors -Path (Split-Path -LiteralPath $fullCandidate -Parent) -Label $Label
+        Assert-TrustedDirectoryAncestors -Path (Split-Path -Path $fullCandidate -Parent) -Label $Label
         $repoPrefixForTool = $RepoRoot.TrimEnd('\', '/') + $directorySeparator
         $toolComparison = if ($directorySeparator -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
         $binPrefix = (Join-Path $RepoRoot ".bin").TrimEnd('\', '/') + $directorySeparator
