@@ -1,4 +1,5 @@
 ---
+chunk_strategy: h1-h2-h3
 doc_type: plan
 schema_version: "1.0"
 source: docs/plans/2026-12-28-increment4a-spec-cloud-pr-scope-reduction-settings-backlogit.md
