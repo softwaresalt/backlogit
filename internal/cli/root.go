@@ -250,6 +250,7 @@ stash follow-up work for later planning.`,
 	root.AddCommand(NewCustodyCmd(&cwd))
 	root.AddCommand(newDeliberateCommand(&cwd))
 	root.AddCommand(NewMetadataCmd(&cwd))
+	root.AddCommand(newSchemaCommand(&cwd))
 	root.AddCommand(newArchiveCommand(&cwd))
 	root.AddCommand(newMigrateCommand(&cwd))
 	root.AddCommand(newAdoptCommand(&cwd))
