@@ -7,8 +7,8 @@ model_routing: "Tier 3 (Frontier)"  # DEPRECATED — use model_tier
 model_tier: 3
 max_subagent_tier: 3
 reasoning_effort: "high"
-model_provider: "google"
-model_family: "gemini-4-carbon"
+model_provider: "openai"
+model_family: "gpt-6.1-sol"
 context_tier: "long_context"
 subagent_depth: 0
 ---

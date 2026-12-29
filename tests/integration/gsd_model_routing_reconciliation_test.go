@@ -276,7 +276,7 @@ func TestU12_GSDModelRoutingManifestReconciliation(t *testing.T) {
 	staleTokens := []string{
 		"gemini-4-argon",
 		"claude-sonnet-5.5",
-		"gpt-6.1-sol",
+		"gemini-4-carbon",
 		"gemini-3.8-flash",
 	}
 
@@ -296,29 +296,29 @@ func TestU12_GSDModelRoutingManifestReconciliation(t *testing.T) {
 			ContextTier:     "long_context",
 		}, cfg.ModelRouting.Tier1)
 		assert.Equal(t, gsdTierRoute{
-			Model:           "mai-code-2",
+			Model:           "mai-code-2.1",
 			ModelProvider:   "microsoft",
-			ModelFamily:     "mai-code-2",
+			ModelFamily:     "mai-code-2.1",
 			ReasoningEffort: "high",
 			ContextTier:     "long_context",
 		}, cfg.ModelRouting.Tier2)
 		assert.Equal(t, gsdTierRoute{
-			Model:           "gemini-4-carbon",
-			ModelProvider:   "google",
-			ModelFamily:     "gemini-4-carbon",
+			Model:           "gpt-6.1-sol",
+			ModelProvider:   "openai",
+			ModelFamily:     "gpt-6.1-sol",
 			ReasoningEffort: "high",
 			ContextTier:     "long_context",
 		}, cfg.ModelRouting.Tier3)
 		assert.Equal(t, gsdRoleRoute{
-			ModelProvider:   "google",
-			ModelFamily:     "gemini-4-carbon",
-			ReasoningEffort: "medium",
+			ModelProvider:   "anthropic",
+			ModelFamily:     "claude-sonnet-5.6",
+			ReasoningEffort: "high",
 			ContextTier:     "long_context",
 		}, cfg.ModelRouting.Orchestrator)
 		assert.Equal(t, gsdEscalationCapableRoute{
-			ModelProvider:   "google",
-			ModelFamily:     "gemini-4-carbon",
-			ReasoningEffort: "medium",
+			ModelProvider:   "openai",
+			ModelFamily:     "gpt-6.1-sol",
+			ReasoningEffort: "high",
 			ContextTier:     "long_context",
 			Escalation: gsdRoleRoute{
 				ModelProvider:   "openai",
@@ -329,8 +329,8 @@ func TestU12_GSDModelRoutingManifestReconciliation(t *testing.T) {
 		}, cfg.ModelRouting.Stage)
 		assert.Equal(t, gsdEscalationCapableRoute{
 			ModelProvider:   "microsoft",
-			ModelFamily:     "mai-code-2",
-			ReasoningEffort: "medium",
+			ModelFamily:     "mai-code-2.1",
+			ReasoningEffort: "high",
 			ContextTier:     "long_context",
 			Escalation: gsdRoleRoute{
 				ModelProvider:   "openai",
@@ -341,7 +341,7 @@ func TestU12_GSDModelRoutingManifestReconciliation(t *testing.T) {
 		}, cfg.ModelRouting.Ship)
 		assert.Equal(t, gsdAnchorReviewRoute{
 			ModelProvider:   "openai",
-			ModelFamily:     "gpt-6.2-sol",
+			ModelFamily:     "gpt-6.1-sol",
 			ReasoningEffort: "high",
 		}, cfg.ModelRouting.AnchorReview)
 		assert.Equal(t, gsdAltDocReviewRoute{
@@ -649,7 +649,7 @@ func TestU12_GSDModelRoutingManifestReconciliation(t *testing.T) {
 
 		orchContent := readGovernedSurface(t, repoRoot, ".github/agents/_orchestrator.agent.md")
 		orchRouting := extractMarkdownH2Section(t, ".github/agents/_orchestrator.agent.md", orchContent, "## Model Routing")
-		for _, want := range []string{"mai-code-2", "gemini-4-carbon", "microsoft", "google", "openai"} {
+		for _, want := range []string{"mai-code-2.1", "gpt-6.1-sol", "claude-sonnet-5.6", "microsoft", "google", "anthropic", "openai"} {
 			assert.True(t, strings.Contains(orchRouting, want), "_orchestrator.agent.md ## Model Routing must reference %s", want)
 		}
 		for _, forbidden := range []string{"context_tier: default", "claude-sonnet-5.5", "gemini-4-argon"} {
@@ -661,7 +661,7 @@ func TestU12_GSDModelRoutingManifestReconciliation(t *testing.T) {
 
 		advAgentContent := readGovernedSurface(t, repoRoot, ".github/agents/review/adversarial-review.agent.md")
 		advInstrContent := readGovernedSurface(t, repoRoot, ".github/instructions/adversarial-review.instructions.md")
-		staleGPT61 := regexp.MustCompile(`(?i)gpt-6\.1`)
+		staleGPT62 := regexp.MustCompile(`(?i)gpt-6\.2`)
 
 		for _, pair := range []struct {
 			path    string
@@ -670,15 +670,15 @@ func TestU12_GSDModelRoutingManifestReconciliation(t *testing.T) {
 			{".github/agents/review/adversarial-review.agent.md", advAgentContent},
 			{".github/instructions/adversarial-review.instructions.md", advInstrContent},
 		} {
-			assert.True(t, strings.Contains(pair.content, "gpt-6.2-sol"), "%s must reference gpt-6.2-sol", pair.path)
-			assert.True(t, strings.Contains(pair.content, "GPT-6.2 Sol"), "%s must reference GPT-6.2 Sol", pair.path)
-			assert.False(t, staleGPT61.MatchString(pair.content), "%s must contain zero case-insensitive gpt-6.1 tokens", pair.path)
+			assert.True(t, strings.Contains(pair.content, "gpt-6.1-sol"), "%s must reference gpt-6.1-sol", pair.path)
+			assert.True(t, strings.Contains(pair.content, "GPT-6.1 Sol"), "%s must reference GPT-6.1 Sol", pair.path)
+			assert.False(t, staleGPT62.MatchString(pair.content), "%s must contain zero case-insensitive gpt-6.2 tokens", pair.path)
 			for _, stale := range staleTokens {
 				assert.False(t, strings.Contains(pair.content, stale), "%s must not contain stale token %q", pair.path, stale)
 			}
 		}
-		assert.True(t, strings.Contains(advAgentContent, "mai-code-2"), "adversarial-review.agent.md routing table must use mai-code-2 (Tier 2)")
-		assert.True(t, strings.Contains(advAgentContent, "gemini-4-carbon"), "adversarial-review.agent.md routing table must use gemini-4-carbon (Tier 3)")
+		assert.True(t, strings.Contains(advAgentContent, "mai-code-2.1"), "adversarial-review.agent.md routing table must use mai-code-2.1 (Tier 2)")
+		assert.True(t, strings.Contains(advAgentContent, "gpt-6.1-sol"), "adversarial-review.agent.md routing table must use gpt-6.1-sol (Tier 3)")
 
 		docReviewContent := readGovernedSurface(t, repoRoot, ".github/skills/doc-review/SKILL.md")
 		assert.True(t, strings.Contains(docReviewContent, "gemini-4-hydrogen"), "doc-review/SKILL.md must reference gemini-4-hydrogen")

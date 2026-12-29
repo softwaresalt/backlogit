@@ -8,7 +8,7 @@ model_tier: 2
 max_subagent_tier: 2
 reasoning_effort: "high"
 model_provider: "microsoft"
-model_family: "mai-code-2"
+model_family: "mai-code-2.1"
 context_tier: "long_context"
 subagent_depth: 0
 ---
