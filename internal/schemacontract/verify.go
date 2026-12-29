@@ -411,28 +411,68 @@ func scanVerificationArtifacts(ctx context.Context, storage string, registry *co
 			report.Truncated = true
 			return nil
 		}
-		fm, _, err := models.ParseFrontmatter(string(data))
+		fm, body, err := models.ParseFrontmatter(string(data))
 		if err != nil || fm == nil {
-			return nil // B06 reports unparseable artifact candidates.
+			addVerificationFinding(report, limits, "artifact_skipped", "error", rel, "", "Artifact candidate could not be parsed or validated.")
+			return nil
 		}
 		id, _ := fm["id"].(string)
+		if _, err := models.ArtifactFromFrontmatter(fm, body); err != nil {
+			addVerificationFinding(report, limits, "artifact_skipped", "error", rel, id, "Artifact candidate could not be parsed or validated.")
+			return nil
+		}
 		projection := models.ArtifactSchemaJSONFromFrontmatter(fm)
 		if _, invalid := projection["artifact_schema_error"]; invalid {
 			addVerificationFinding(report, limits, "artifact_schema_invalid", "error", rel, id, "Artifact schema stamp must be a positive integer.")
-			return nil
 		}
-		stamp, ok := projection["artifact_schema"].(int)
-		if !ok {
-			return nil
+		if stamp, ok := projection["artifact_schema"].(int); ok {
+			if stamp > workspace {
+				addVerificationFinding(report, limits, "artifact_schema_newer_than_workspace", "error", rel, id, "Artifact schema stamp is newer than the workspace requirement.")
+			}
+			if stamp > models.SupportedArtifactSchema {
+				addVerificationFinding(report, limits, "artifact_schema_unsupported", "error", rel, id, "Artifact schema stamp is newer than this binary supports.")
+			}
 		}
-		if stamp > workspace {
-			addVerificationFinding(report, limits, "artifact_schema_newer_than_workspace", "error", rel, id, "Artifact schema stamp is newer than the workspace requirement.")
-		}
-		if stamp > models.SupportedArtifactSchema {
-			addVerificationFinding(report, limits, "artifact_schema_unsupported", "error", rel, id, "Artifact schema stamp is newer than this binary supports.")
-		}
+		verifyArtifactSizing(fm, rel, id, report, limits)
 		return nil
 	})
+}
+
+func verifyArtifactSizing(fm map[string]any, path, id string, report *VerificationReport, limits verificationLimits) {
+	severity := "error"
+	status, _ := fm["status"].(string)
+	if status == string(models.StatusArchived) || strings.HasPrefix(path, "archive/") {
+		severity = "warning"
+	}
+	legacy, _ := fm["custom_fields"].(map[string]any)
+	for _, field := range []struct {
+		key    string
+		values []string
+		detail string
+	}{
+		{"size", []string{"XS", "S", "M", "L", "XL"}, "Sizing size must be one of XS, S, M, L, XL."},
+		{"complexity", []string{"trivial", "low", "medium", "high"}, "Sizing complexity must be one of trivial, low, medium, high."},
+	} {
+		topValue, topPresent := fm[field.key]
+		legacyValue, legacyPresent := legacy[field.key]
+		if topPresent && !validVerificationSizingValue(topValue, field.values) ||
+			legacyPresent && !validVerificationSizingValue(legacyValue, field.values) {
+			addVerificationFinding(report, limits, field.key+"_invalid", severity, path, id, field.detail)
+		}
+	}
+}
+
+func validVerificationSizingValue(value any, allowed []string) bool {
+	text, ok := value.(string)
+	if !ok {
+		return false
+	}
+	for _, candidate := range allowed {
+		if text == candidate {
+			return true
+		}
+	}
+	return false
 }
 
 func verificationRouteAncestor(rel string, registry *config.RegistryConfig) bool {
