@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/softwaresalt/backlogit/internal/config"
 	"github.com/softwaresalt/backlogit/internal/events"
 	"github.com/softwaresalt/backlogit/internal/gateevidence"
 	"github.com/softwaresalt/backlogit/internal/models"
@@ -87,8 +88,8 @@ func warnOnDuplicateSourceIDs(logger *slog.Logger, idToPaths map[string][]string
 }
 
 // Rehydrate walks the workspace directory tree and rebuilds the SQLite index
-// from the Markdown source files. Files that fail to parse are skipped with a
-// debug log entry. Returns the number of artifacts successfully indexed.
+// from the Markdown artifact files. Unparseable artifact candidates are skipped
+// and warned about in aggregate. Returns the number of artifacts indexed.
 //
 // The rebuild is split into three phases to reduce write-lock hold time:
 //
@@ -107,9 +108,19 @@ func warnOnDuplicateSourceIDs(logger *slog.Logger, idToPaths map[string][]string
 func Rehydrate(ctx context.Context, workspacePath string, db *sql.DB, opts ...RehydrateOption) (int, error) {
 	logger := newRehydrateConfig(opts...).logger
 	harvestedStash := make(map[string]StashRecord)
+	registry, err := config.LoadRegistry(workspacePath)
+	if err != nil {
+		return 0, fmt.Errorf("rehydrate artifact registry: %w", err)
+	}
+	_, registryStatErr := os.Stat(filepath.Join(workspacePath, "registry.yaml"))
+	if registryStatErr != nil && !os.IsNotExist(registryStatErr) {
+		return 0, fmt.Errorf("rehydrate stat artifact registry: %w", registryStatErr)
+	}
+	legacyTasks := os.IsNotExist(registryStatErr)
 
 	// ── Phase 1: Collect ──────────────────────────────────────────────────────
 	var collected []collectedArtifact
+	var skipped []string
 	// 066.004-T: Track every source file per ID so duplicate source files (e.g.
 	// the same root ID present in both queue and archive -- the 066-F bug) can be
 	// surfaced as a warning. This is purely observational: it does not change the
@@ -124,16 +135,38 @@ func Rehydrate(ctx context.Context, workspacePath string, db *sql.DB, opts ...Re
 		if d.IsDir() || filepath.Ext(path) != ".md" {
 			return nil
 		}
-		if strings.EqualFold(filepath.Base(path), ".stash.md") {
+		relPath, relErr := filepath.Rel(workspacePath, path)
+		if relErr != nil {
+			return fmt.Errorf("relative artifact path %s: %w", path, relErr)
+		}
+		relPath = filepath.ToSlash(relPath)
+		candidate := ClassifyArtifactFile(relPath, registry)
+		// Older workspaces without a registry historically indexed valid files
+		// under tasks/. Preserve that compatibility without counting that
+		// directory as an artifact-skip source.
+		if !candidate && (!legacyTasks || !artifactPathWithin(relPath, "tasks") || artifactFileExcluded(relPath)) {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if candidate {
+				skipped = append(skipped, relPath)
+			}
 			return nil
 		}
 
 		artifact, parseErr := parseMarkdownArtifact(path)
 		if parseErr != nil {
-			logger.Debug("skipping unparseable file", "path", path, "error", parseErr)
+			if candidate {
+				skipped = append(skipped, relPath)
+			} else {
+				logger.Debug("skipping unparseable legacy task file", "path", relPath, "error", parseErr)
+			}
 			return nil
 		}
 		if artifact == nil {
+			if candidate {
+				skipped = append(skipped, relPath)
+			}
 			return nil
 		}
 
@@ -145,6 +178,11 @@ func Rehydrate(ctx context.Context, workspacePath string, db *sql.DB, opts ...Re
 		return nil
 	}); walkErr != nil {
 		return 0, fmt.Errorf("rehydrate walk: %w", walkErr)
+	}
+
+	if len(skipped) > 0 {
+		sort.Strings(skipped)
+		logger.Warn("rehydrate: skipped artifact files", "skipped_count", len(skipped), "paths", skipped)
 	}
 
 	// 066.004-T: Emit exactly one warning per duplicated source ID before any
