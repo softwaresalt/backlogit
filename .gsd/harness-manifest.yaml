@@ -578,6 +578,31 @@ artifacts:
     template: "workspace-owned harness scaffold"
     checksum: "0e5c69a0776679e4d9bcd7337f5eab8a74e7c2f238d19e599e1f710d1e89125f"
     note: "225-S / 224-F / 224.009-T (B09). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A09_' ./internal/schemacontract (exit 1; 3 expected assertion failures: missing schemas/artifact/1.schema.json and internal/schemacontract/testdata/artifact-1.json). harness-surface:none is not a harness-exempt label; scaffolded as directed."
+  - path: "internal/cli/artifact_schema_b02_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "3cbd50bfaaf642c771270af89c5fc5a1b991f47b65fadee21312d7e0414538c0"
+    note: "225-S / 224-F / 224.002-T (B02). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A02_' ./internal/cli ./internal/mcp ./internal/db (exit 1; 3 top-level tests fail, including both CLI fixture cases: sync does not accept --format json). No production stub."
+  - path: "internal/db/artifact_schema_b02_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "d83c58cca6ecc122d002eaaeff5f67f34be5657b57689ed3730370591724f837"
+    note: "225-S / 224-F / 224.002-T (B02). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A02_' ./internal/cli ./internal/mcp ./internal/db (exit 1; merge sync omits skipped and skipped_count in both empty and invalid fixture cases, including dry_run=true and false). No production stub."
+  - path: "internal/mcp/artifact_schema_b02_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "a1f1aa9da47c5f208b8b2ac7970d7d8f02a2d30f191ea4ae54c27c436e221ee3"
+    note: "225-S / 224-F / 224.002-T (B02). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A02_' ./internal/cli ./internal/mcp ./internal/db (exit 1; sync_index and merge_sync omit skipped and skipped_count in both fixture cases; merge_sync checked dry_run=true and false). No production stub."
+  - path: "internal/mcp/artifact_schema_b04_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "654903c2949aecad7c338a9f0a4d4281894d9b28db61ae42f263dbe09a618154"
+    note: "225-S / 224-F / 224.004-T (B04). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A04_' ./internal/mcp (exit 1; 3 top-level tests fail: registration/read-only admission, legacy and newer CLI/MCP parity, and absent schema_show registry row). Registry was not edited in the harness; its checksum is unchanged."
+  - path: "internal/schemacontract/artifact_schema_b05_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "879ee84444e257b9fdb82595cc4e0df2c58f8bb17593b3fa0c780ccc9d4e58a3"
+    note: "225-S / 224-F / 224.005-T (B05). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A05_' ./internal/schemacontract (exit 1; 3 source-shape assertion failures: Verify, report fields and Finding fields are absent from verify.go). No production stub; declaration is reserved for implementation."
 variables_used:
   # --- Added 2026-08-31 (1.5.0 merge-install gap pass) ---
   # Bindings required by the newly installed doc-review skill, the P-019 pre-push
