@@ -66,7 +66,7 @@ artifacts:
   - path: ".gsd/backlog-registry.yaml"
     primitive: 9
     template: "templates/backlog/registries/backlogit.registry.yaml"
-    checksum: "66c396c7cc2819bea977a53851155f0626e8f80cc0bac2995845a5004a5a367f"
+    checksum: "1b0ede7ad9c9baf695f9e5d99f530e14e5b3e3d912a114c75745268852ccb694"
     drift_allowed: true
     drift_reason: "2026-09-27 tune review: added CLI-only reconcile_shipped operation (registry parity verified); staged render not adopted because it drops ~200 workspace-specific lines."
   - path: ".github/instructions/backlogit.instructions.md"

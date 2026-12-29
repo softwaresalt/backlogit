@@ -21,6 +21,7 @@ import (
 	"github.com/softwaresalt/backlogit/internal/events"
 	"github.com/softwaresalt/backlogit/internal/models"
 	"github.com/softwaresalt/backlogit/internal/parser"
+	"github.com/softwaresalt/backlogit/internal/schemacontract"
 	"github.com/softwaresalt/backlogit/internal/telemetry"
 )
 
@@ -673,9 +674,23 @@ func (s *Server) RegisterTools() {
 		),
 		s.handleGetVersion,
 	)
+	s.addTool(
+		mcplib.NewTool("backlogit_schema_show",
+			mcplib.WithDescription("Show the producer and workspace artifact schema contract without opening the workspace for mutation; reports newer workspace requirements without refusing them."),
+		),
+		s.handleSchemaShow,
+	)
 	s.registerHookTools()
 	s.registerDocsTools()
 	s.registerReconcileTools()
+}
+
+func (s *Server) handleSchemaShow(_ context.Context, _ mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+	contract, err := schemacontract.BuildContract(s.RootPath)
+	if err != nil {
+		return InternalError(fmt.Sprintf("show schema contract: %v", err)), nil
+	}
+	return toolResultJSON(contract)
 }
 
 func (s *Server) handleListItems(ctx context.Context, request mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
