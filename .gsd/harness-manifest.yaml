@@ -603,6 +603,11 @@ artifacts:
     template: "workspace-owned harness scaffold"
     checksum: "879ee84444e257b9fdb82595cc4e0df2c58f8bb17593b3fa0c780ccc9d4e58a3"
     note: "225-S / 224-F / 224.005-T (B05). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A05_' ./internal/schemacontract (exit 1; 3 source-shape assertion failures: Verify, report fields and Finding fields are absent from verify.go). No production stub; declaration is reserved for implementation."
+  - path: "internal/schemacontract/artifact_schema_b06_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "7017a2242bd16825cc819e3f773d74beae124b00a90e30904dfa8d01c47ddccd"
+    note: "225-S / 224-F / 224.006-T (B06). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A06_' ./internal/schemacontract (exit 1; 3 expected failing tests: skipped artifact findings 0 instead of 3, active invalid sizing findings 0 instead of 6, and archived invalid sizing warnings 0 instead of 2; clean findings [] passes). No production stub or implementation."
 variables_used:
   # --- Added 2026-08-31 (1.5.0 merge-install gap pass) ---
   # Bindings required by the newly installed doc-review skill, the P-019 pre-push
