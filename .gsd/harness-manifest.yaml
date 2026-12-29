@@ -4,7 +4,7 @@ tuned_at: "2026-11-30T23:28:33Z"
 gsd_version: "1.6.0"
 gsd_home: "C:\\Source\\GitHub\\backlogit\\.bin"
 profile_hash: "0e98a3f7598420b5b67fc5f211251f2dacfeec0db5f1061eb30cb4f55415ffbd"
-config_hash: "7a5426b5c848e0cd522db81a98af559e4444c87365e525225e2080ecf29860cd"
+config_hash: "dfb78a1eb6e941238c5bc3fcebc4d7c6d73abfda7d91aa04033f0a6adc82fd64"
 install_preset: full
 capability_packs:
   - backlogit
@@ -181,13 +181,13 @@ artifacts:
   - path: ".github/agents/review/adversarial-review.agent.md"
     primitive: 7
     template: "templates/agents/adversarial-review.agent.md.tmpl"
-    checksum: "cf1cab80cc5c624dd673d465dcb1e889ca718a6860c68a3c180aa18fdc6c384f"
+    checksum: "3fd3d9e383279ed2d85efc69651cc4d431a48ed1add790a42c63e5c54ff06ad1"
     drift_allowed: true
     drift_reason: "Copilot review fix (PR #400). Same empty-substitution defect as the companion instruction file, across 7 locations including the reviewer routing table. Replaced with symbolic config key paths. Do not auto-revert. Round-3 fix: added `model_tier: 3` and raised `max_subagent_tier` from 1 to 3; the agent's own routing is claude-opus-4.8 (tier3) and its dispatch tables require Tier 2 and Tier 3 reviewers, which a ceiling of 1 made a P-013.2 violation. Round-4 fix: the readiness verdict let an UNACKNOWLEDGED medium-confidence P0/P1 fall through to READY; added an explicit BLOCKED branch so only acknowledged-and-deferred medium findings reach READY_WITH_FOLLOWUPS. 2026-09-27 tune review: anchor reviewer prose corrected to GPT-6 Sol. 2026-10-04 operator directive: backlogit/* granted (full backlogit tool surface for every mutating agent in this dogfooding workspace)."
   - path: ".github/instructions/adversarial-review.instructions.md"
     primitive: 6
     template: "templates/instructions/adversarial-review.instructions.md.tmpl"
-    checksum: "7d0cf28b4f2d9e3bc6f77fafdf1411d62b6b6a80c182653199103ab47dc32cd8"
+    checksum: "2e6fb7ffe362dd37ed47b3142122a4ada7edd08fd0b3373cf22b9004efba51ce"
     drift_allowed: true
     drift_reason: "Copilot review fix (PR #400). ALT_REVIEW_PROVIDER / ALT_REVIEW_FAMILY resolve to empty strings when no alternate route is configured, so the rendered text lost the setting names entirely and read 'When `` and `` are configured'. Replaced with the symbolic config key paths plus an explicit note that both are unset here. Do not auto-revert."
   - path: ".github/instructions/circuit-breaker.instructions.md"
@@ -289,17 +289,17 @@ artifacts:
   - path: ".github/agents/review/security-sentinel.agent.md"
     primitive: 5
     template: "templates/agents/security-sentinel.agent.md.tmpl"
-    checksum: "4c8dea16fd5714bb159731e49ef5f7ff718e8693299476b69e28c836a40d580f"
+    checksum: "676dcd4df3807d647e9c06139e8ff1cf467df8e13d8a7a9ee6380ad3e3a729cf"
     drift_allowed: true
     drift_reason: "2026-09-27 tune review: fixed upstream template defect where a multi-line pattern list was substituted inside inline backticks. Upstream template fix pending. 2026-10-04 operator directive: backlogit/* granted (full backlogit tool surface for every mutating agent in this dogfooding workspace)."
   - path: ".github/agents/review/security-lens-reviewer.agent.md"
     primitive: 7
     template: "templates/agents/review/security-lens-reviewer.agent.md.tmpl"
-    checksum: "4983ca1b8b61a23ccf8de9b5d167713dd50fc319f861f2f32378c79bb9b70a02"
+    checksum: "39f384971c1297faa226bf08fa2b4073892e27faab353cfc2410beb8fe5496d2"
   - path: ".github/agents/review/security-reviewer.agent.md"
     primitive: 7
     template: "templates/agents/review/security-reviewer.agent.md.tmpl"
-    checksum: "3a9d63dfe408925c72abe9d1a89d2cecc948af4fdb2cbd7cc87d54fad98d8f12"
+    checksum: "b05311caa48a200f8fcbdc6eb91474929cf68209175accc9a39e290699f35cb7"
   - path: ".github/agents/review/template-integrity-reviewer.agent.md"
     primitive: 7
     template: "templates/agents/review/template-integrity-reviewer.agent.md.tmpl"
@@ -353,7 +353,7 @@ artifacts:
   - path: ".github/agents/subagents/go-engineer.agent.md"
     primitive: 6
     template: "templates/agents/language-engineer.agent.md.tmpl"
-    checksum: "30b9a5e73bd6d8a79ba510935fb43ca3eb243e5d782b4512820d93598f91bdcf"
+    checksum: "dfaca19960736005b85221ad88be3737175dd94092fbbe90db321ee228d1c5d0"
     note: "073-DL E3: the full-suite instruction now names the governed full-suite command go test -timeout=30m ./... (checksum rotated, LF-normalized)."
     drift_allowed: true
     drift_reason: "Operator directive 2026-10-04: the backlogit workspace dogfoods every backlogit command and subcommand, so this subagent's tools line adds backlogit/* to the template's vscode, execute, read, edit, search. Do not auto-revert or narrow to an explicit backlogit operation allowlist."
@@ -364,19 +364,19 @@ artifacts:
   - path: ".github/agents/_orchestrator.agent.md"
     primitive: 1
     template: "templates/agents/_orchestrator.agent.md.tmpl"
-    checksum: "bb9659309b779160e7c55ae9aaea8f7ef54e728f8448433418bb7597050b4f5f"
+    checksum: "81a4b02fe13e8b013c44c5f21aca283e59c9fe73441dbeee72a69485970fe785"
     drift_allowed: true
     drift_reason: "Copilot review fix (PR #400) granted the eight read-only graphtor verbs by name. Shipment 155-S final-review remediation also recognizes blocked as a governed resumable nonterminal and routes confirmed unblock or MCP-only normalization to Ship without granting Orchestrator lifecycle mutation authority. Do not auto-revert. 2026-09-27 tune review (TUNE-010): Dark Factory DARK_MODE_ACTIVE subagent propagation and concrete-ID scope resolution. 196-F / shipment 196-S (stash 227A2930): Served-Root Handoff Procedure binding both absolute served roots and binding evidence into the Ship payload, with SERVED_ROOTS_UNRESOLVED fail-closed halts; the outcome record is carried to Ship and persisted on the shipment branch, never in the main worktree before Ship's branch gate, and a step e halt record is committed via the Step 1.5 carry-forward before any later Ship invocation (Copilot review and local review, PR #478). Do not auto-revert. CX U17 refresh (197-S): checksum refreshed to the LF-normalized SHA-256 for the ship closure protocol and gate correctness release; governing stash 75E02C17, 52D18E44, 497D20E3, 67F17B6B, FBD6E6F8,     8F1CF1E1, 6AB5E7FC, F05661B1. AF1E5075 hold-label refusal and condition (b) pre-claim contract; the 154-S clauses are a workspace-local overlay excluded from upstream template sync;     generic hold-label text is an upstream template sync candidate. 6434A4D7 governed queued-shipment disposition role contract; upstream template sync pending"
   - path: ".github/agents/_stage.agent.md"
     primitive: 1
     template: "templates/agents/_stage.agent.md.tmpl"
-    checksum: "b5cc6e887617140a51580680d0a70299b2ea2ddf9e28248a3ab133fd7da601c9"
+    checksum: "25b12c2dc85f456f52113847a33123e7c1680003c0baf765429b03599c31172e"
     drift_allowed: true
     drift_reason: "Copilot review fix (PR #400). kbdb is an enabled capability pack and this agent mandates search_local_docs / search_semantic / research_topic, but the tools allowlist granted only engram/*, so the pack could never be used and would always degrade. Added the eight read-only graphtor verbs by name. Enumerated rather than a kbdb/* wildcard so no ingestion or index-write verb is ever reachable. Do not auto-revert. 2026-09-27 tune review (TUNE-010): P-016 Stage spike/research worktree exception. 6434A4D7 governed queued-shipment disposition role contract; upstream template sync pending. 083-DL: configured native feature/chore-to-task hierarchy and optional subtasks replace the unsupported sub-epic chain; upstream template sync pending."
   - path: ".github/agents/_ship.agent.md"
     primitive: 1
     template: "templates/agents/_ship.agent.md.tmpl"
-    checksum: "52be0f1547f52a979d75219ef3068f0971d9a11c69d6ecf343186772c75b8e10"
+    checksum: "713998e17542dea757fb14bd9533d90c9c6328ab4e654061650adc4e2a449de8"
     drift_allowed: true
     drift_reason: "Deliberate Ship drift: preserve the scalar tools string with vscode/memory, the full backlogit/* MCP tool surface (operator directive 2026-10-04: the backlogit workspace dogfoods every backlogit command and subcommand, so do not narrow it back to an explicit backlogit operation allowlist), engram/*, and the eight read-only graphtor verbs; also preserve the tuned model routing and Shipment 155-S flat-membership guidance. Do not auto-revert. 073-DL rev22: explicit governed full-suite budget `go test -timeout=30m ./...` (Steps 4.6/5, P-002.6, P-004). MCP tool references are server-qualified (backlogit/<operation>, kbdb/<verb>) because VS Code and Copilot CLI silently ignore bare MCP tool names. 2026-09-27 tune review (TUNE-010): Steps 4.1c/4.1d fail-open telemetry context and tool-event emission, Step 4.5 telemetry close, placeholder fix. 196-F / shipment 196-S: Step 6 item a explicit-feature reconcile wording (stash B83081F5) and the Step 4.0 / Step 4.1b use-time Served-Root Attestation (stash 227A2930), plus the Step 0.5 item 3a write of the Orchestrator-supplied served-root handoff outcome after BRANCH_OK or BRANCH_CREATED (local review, PR #478). Do not auto-revert. CX U17 refresh (197-S): checksum refreshed to the LF-normalized SHA-256 for the ship closure protocol and gate correctness release; governing stash 75E02C17, 52D18E44, 497D20E3, 67F17B6B, FBD6E6F8,     8F1CF1E1, 6AB5E7FC, F05661B1. AF1E5075 hold-label refusal and condition (b) pre-claim contract; the 154-S clauses are a workspace-local overlay excluded from upstream template sync;     generic hold-label text is an upstream template sync candidate. 6434A4D7 governed queued-shipment disposition role contract; upstream template sync pending"
   - path: ".github/skills/harness-architect/SKILL.md"
@@ -499,8 +499,8 @@ artifacts:
   - path: "start.ps1"
     primitive: 6
     template: "templates/scripts/start.ps1.tmpl"
-    checksum: "6183a6a577bce47428fa03daa5890530a6a11c811e72516c6136ac284768a6d0"
-    drift_reason: "2026-11-30 local 223-S P1 remediation: start.ps1 is manifest governed alongside start.sh, validates inherited COPILOT_HOME and ENGRAM_DATA_DIR containment and symlink/reparse ancestry, and resolves gh and Copilot through a trusted executable in workspace .bin or the original PATH while preserving safe explicit Copilot overrides. Do not auto-revert."
+    checksum: "2572b1a6e262ab53e3252a17a7144a32454dc967fd509da99afc4afe13b773b8"
+    drift_reason: "2026-11-30 local 223-S P1 remediation: start.ps1 is manifest governed alongside start.sh, validates inherited COPILOT_HOME and ENGRAM_DATA_DIR containment and symlink/reparse ancestry, and resolves gh and Copilot through a trusted executable in workspace .bin or the original PATH while preserving safe explicit Copilot overrides. 2026-12-28 operator-directed Split-Path fix: parent-directory derivation uses -Path instead of -LiteralPath while retaining those containment and trusted-executable checks. Do not auto-revert."
     drift_allowed: true
     note: "PowerShell launcher remains LF/BOM-free and preserves direct same-host launch, workspace-local sidecars, KBDB read-only startup, and explicit safe Copilot overrides."
   - path: ".github/skills/browser-automation/SKILL.md"
@@ -619,8 +619,8 @@ variables_used:
   DOCS_DESIGN_DOCS_DIR: "design-docs"
   DOCS_PRODUCT_SPECS_DIR: "product-specs"
   MODEL_ROUTING_TIER1: "claude-haiku-5.5"
-  MODEL_ROUTING_TIER2: "mai-code-2"
-  MODEL_ROUTING_TIER3: "gemini-4-carbon"
+  MODEL_ROUTING_TIER2: "mai-code-2.1"
+  MODEL_ROUTING_TIER3: "gpt-6.1-sol"
   PRIMARY_LANGUAGE: "Go"
   LANGUAGE_VERSION: "1.24.0"
   BUILD_COMMAND: "go build ./cmd/backlogit"
@@ -650,13 +650,13 @@ variables_used:
   ALT_REVIEW_PROVIDER: ""
   ALT_REVIEW_FAMILY: ""
   ANCHOR_REVIEW_PROVIDER: "openai"
-  ANCHOR_REVIEW_FAMILY: "gpt-6.2-sol"
+  ANCHOR_REVIEW_FAMILY: "gpt-6.1-sol"
   ANCHOR_REVIEW_REASONING_EFFORT: "high"
   # P-013.6 render seed. No flat route is configured, so the role-neutral
   # ESCALATION_* fallback resolves to tier3. Per-role resolver values are
   # recorded separately below and remain authoritative when nested blocks exist.
-  ESCALATION_FAMILY: "gemini-4-carbon"
-  ESCALATION_PROVIDER: "google"
+  ESCALATION_FAMILY: "gpt-6.1-sol"
+  ESCALATION_PROVIDER: "openai"
   ESCALATION_REASONING_EFFORT: "high"
   STAGE_ESCALATION_FAMILY: "gpt-6.2-sol"
   STAGE_ESCALATION_PROVIDER: "openai"

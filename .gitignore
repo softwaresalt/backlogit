@@ -44,6 +44,14 @@ backlogit.db
 .backlogit/runtime/
 .gsd/staging/
 .gsd/backups/
+.gsd/runtime/
+# Local GSD install downloads and per-shipment runtime state
+.gsd/*.zip
+.gsd/SHA256SUMS
+.gsd/runtime-manifest.json
+.gsd/test-graphs/
+.gsd/worktree-baseline.json
+.kbdb/
 .gsd/gates/pre-review/
 .gsd/gates/bootstrap-grant-consumption/
 .gsd/gates/pipeline-topology-force-audit.log

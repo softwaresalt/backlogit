@@ -6,9 +6,9 @@ tools: vscode, execute, read, agent, edit, search, todo, write, create, vscode/m
 model_routing: "Tier 2 (Standard)"  # DEPRECATED — use model_tier
 model_tier: 2
 max_subagent_tier: 3
-reasoning_effort: "medium"
-model_provider: "google"
-model_family: "gemini-4-carbon"
+reasoning_effort: "high"
+model_provider: "anthropic"
+model_family: "claude-sonnet-5.6"
 context_tier: "long_context"
 subagent_depth: 3
 ---
@@ -613,41 +613,41 @@ This agent operates at **Tier 2 (Standard)** by default, but supports an indepen
 
 | Agent | Tier | Resolved Model Family |
 |---|---|---|
-| Orchestrator | 2 (overridden via `model_routing.orchestrator`) | `gemini-4-carbon` |
-| Stage | 3 (Frontier, `model_routing.stage`) | `gemini-4-carbon` |
-| Ship | 2 (overridden via `model_routing.ship`) | `mai-code-2` |
-| Auto-MergeInstall | 2 (Standard) | Inherits tier2 default (`mai-code-2`) |
-| Auto-Tune | 2 (Standard) | Inherits tier2 default (`mai-code-2`) |
+| Orchestrator | 2 (overridden via `model_routing.orchestrator`) | `claude-sonnet-5.6` |
+| Stage | 3 (Frontier, `model_routing.stage`) | `gpt-6.1-sol` |
+| Ship | 2 (overridden via `model_routing.ship`) | `mai-code-2.1` |
+| Auto-MergeInstall | 2 (Standard) | Inherits tier2 default (`mai-code-2.1`) |
+| Auto-Tune | 2 (Standard) | Inherits tier2 default (`mai-code-2.1`) |
 
-**Cross-provider routing**: Different roles and tiers can span multiple providers in this workspace (`google` for Orchestrator, Stage, Tier 3, and `alt_doc_review`; `microsoft` for Ship, Tier 2, Auto-MergeInstall, and Auto-Tune; `anthropic` for Tier 1; and `openai` for escalation and `anchor_review`). This works when the environment supports the `model_family` and `model_provider` frontmatter fields and the operator's subscription includes each configured provider.
+**Cross-provider routing**: Different roles and tiers can span multiple providers in this workspace (`anthropic` for Orchestrator and Tier 1; `microsoft` for Ship, Tier 2, Auto-MergeInstall, and Auto-Tune; `openai` for Stage, Tier 3, escalation, and `anchor_review`; and `google` for `alt_doc_review`). This works when the environment supports the `model_family` and `model_provider` frontmatter fields and the operator's subscription includes each configured provider.
 
 **Configuration example** (in `.gsd/config.yaml`):
 
 ```yaml
 model_routing:
   orchestrator:
-    model_family: gemini-4-carbon
-    model_provider: google
-    reasoning_effort: medium
+    model_family: claude-sonnet-5.6
+    model_provider: anthropic
+    reasoning_effort: high
     context_tier: long_context
   stage:
-    model_family: gemini-4-carbon
-    model_provider: google
-    reasoning_effort: medium
+    model_family: gpt-6.1-sol
+    model_provider: openai
+    reasoning_effort: high
     context_tier: long_context
   ship:
-    model_family: mai-code-2
+    model_family: mai-code-2.1
     model_provider: microsoft
-    reasoning_effort: medium
+    reasoning_effort: high
     context_tier: long_context
   tier2:
-    model_family: mai-code-2
+    model_family: mai-code-2.1
     model_provider: microsoft
     reasoning_effort: high
     context_tier: long_context
   tier3:
-    model_family: gemini-4-carbon
-    model_provider: google
+    model_family: gpt-6.1-sol
+    model_provider: openai
     reasoning_effort: high
     context_tier: long_context
 ```
