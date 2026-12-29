@@ -91,7 +91,7 @@ func ReadWorkspaceSchemaRequirementLenient(workspacePath string) (ArtifactSchema
 		}, nil
 	}
 
-	record, err := decodeArtifactSchemaRecord(data)
+	record, err := DecodeArtifactSchemaRecord(data)
 	if err != nil {
 		return ArtifactSchemaRecord{}, err
 	}
@@ -273,7 +273,9 @@ func WriteWorkspaceSchemaRequirement(workspacePath string, record ArtifactSchema
 	return nil
 }
 
-func decodeArtifactSchemaRecord(data []byte) (ArtifactSchemaRecord, error) {
+// DecodeArtifactSchemaRecord parses and validates a workspace requirement record
+// while allowing a syntactically valid schema newer than the current binary.
+func DecodeArtifactSchemaRecord(data []byte) (ArtifactSchemaRecord, error) {
 	var record ArtifactSchemaRecord
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)

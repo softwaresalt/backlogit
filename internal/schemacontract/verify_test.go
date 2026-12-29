@@ -3,7 +3,9 @@ package schemacontract
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -106,4 +108,137 @@ func TestB05VerificationRefusesSymlinks(t *testing.T) {
 	assert.Equal(t, "symlink_refused", report.Findings[0].Code)
 	assert.Equal(t, "queue/redirect", report.Findings[0].Path)
 	assert.NotContains(t, report.Findings[0].Detail, "private")
+}
+
+func TestB05VerificationRefusesNestedRouteRedirects(t *testing.T) {
+	for _, kind := range []string{"symlink", "junction"} {
+		t.Run(kind, func(t *testing.T) {
+			root := t.TempDir()
+			storage := filepath.Join(root, ".backlogit")
+			require.NoError(t, os.MkdirAll(storage, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(storage, "registry.yaml"), []byte("directories:\n  - path: routed/nested\n"), 0o600))
+			outside := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(outside, "nested"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(outside, "nested", "secret.md"), []byte("---\nid: private\nartifact_schema: 99\n---\n"), 0o600))
+			link := filepath.Join(storage, "routed")
+			switch kind {
+			case "symlink":
+				if err := os.Symlink(outside, link); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			case "junction":
+				if runtime.GOOS != "windows" {
+					t.Skip("junctions are Windows-specific")
+				}
+				if err := exec.Command("cmd", "/c", "mklink", "/J", link, outside).Run(); err != nil {
+					t.Skipf("junctions unavailable: %v", err)
+				}
+			}
+
+			report, err := Verify(context.Background(), root)
+			require.NoError(t, err)
+			assert.False(t, report.OK)
+			require.Len(t, report.Findings, 1)
+			assert.Equal(t, "symlink_refused", report.Findings[0].Code)
+			assert.Equal(t, "routed", report.Findings[0].Path)
+			assert.NotContains(t, report.Findings[0].Detail, "private")
+		})
+	}
+}
+
+func TestB05VerificationInputRedirectsAndBounds(t *testing.T) {
+	for _, name := range []string{"registry.yaml", "artifact-schema.yaml"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			storage := filepath.Join(root, ".backlogit")
+			require.NoError(t, os.MkdirAll(storage, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+			path := filepath.Join(storage, name)
+			valid := "directories:\n  - path: queue\n"
+			if name == "artifact-schema.yaml" {
+				valid = "contract_format: \"1\"\nartifact_schema: 1\n"
+			}
+			require.NoError(t, os.WriteFile(path, []byte(valid), 0o600))
+			limits := defaultVerificationLimits()
+			limits.maxBytes = int64(len(valid))
+			report, err := verifyWithLimits(context.Background(), root, limits)
+			require.NoError(t, err)
+			assert.True(t, report.OK)
+			assert.Empty(t, report.Findings)
+
+			limits.maxBytes--
+			report, err = verifyWithLimits(context.Background(), root, limits)
+			require.NoError(t, err)
+			assert.False(t, report.OK)
+			assert.True(t, report.Truncated)
+			require.NotEmpty(t, report.Findings)
+			assert.Equal(t, "verification_limit_exceeded", report.Findings[0].Code)
+			assert.Equal(t, name, report.Findings[0].Path)
+
+			require.NoError(t, os.Remove(path))
+			target := filepath.Join(t.TempDir(), "target")
+			require.NoError(t, os.WriteFile(target, []byte(valid), 0o600))
+			if err := os.Symlink(target, path); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			report, err = Verify(context.Background(), root)
+			require.NoError(t, err)
+			assert.False(t, report.OK)
+			require.NotEmpty(t, report.Findings)
+			assert.Equal(t, "symlink_refused", report.Findings[0].Code)
+			assert.Equal(t, name, report.Findings[0].Path)
+		})
+	}
+}
+
+func TestB05VerificationReadsBoundedBytesWithoutRedirects(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "input")
+	require.NoError(t, os.Mkdir(path, 0o755))
+	data, err := readVerificationFile(path, 100)
+	require.NoError(t, err)
+	assert.Nil(t, data)
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.WriteFile(path, []byte("data"), 0o600))
+	for _, tt := range []struct {
+		name string
+		max  int64
+		want []byte
+	}{
+		{name: "exact limit", max: 4, want: []byte("data")},
+		{name: "over limit", max: 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := readVerificationFile(path, tt.max)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	require.NoError(t, os.WriteFile(target, []byte("private"), 0o600))
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	_, err = readVerificationFile(path, 100)
+	assert.ErrorIs(t, err, errVerificationRedirect)
+}
+
+func TestB05VerificationIgnoresUnconfiguredRedirects(t *testing.T) {
+	root := t.TempDir()
+	storage := filepath.Join(root, ".backlogit")
+	require.NoError(t, os.MkdirAll(storage, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "registry.yaml"), []byte("directories:\n  - path: routed/nested\n"), 0o600))
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret.md"), []byte("private"), 0o600))
+	if err := os.Symlink(outside, filepath.Join(storage, "unrelated")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	report, err := Verify(context.Background(), root)
+	require.NoError(t, err)
+	assert.True(t, report.OK)
+	assert.Empty(t, report.Findings)
 }

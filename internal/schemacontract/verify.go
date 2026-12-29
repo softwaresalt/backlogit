@@ -107,18 +107,24 @@ func verifyWithLimits(ctx context.Context, workspacePath string, limits verifica
 		return report, err
 	}
 	report.Workspace = strconv.Itoa(workspace)
-	if info, err := os.Lstat(registryPath); err == nil {
-		if !info.Mode().IsRegular() || info.Size() > limits.maxBytes {
-			addVerificationFinding(&report, limits, "verification_limit_exceeded", "error", "registry.yaml", "", "Verification input exceeded a safety bound.")
-			report.Truncated = true
-			return report, nil
+	registry := config.DefaultRegistry()
+	data, err := readVerificationFile(registryPath, limits.maxBytes)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, errVerificationRedirect):
+		addVerificationFinding(&report, limits, "symlink_refused", "error", "registry.yaml", "", "Symlinks and reparse points are refused.")
+		return report, nil
+	case err != nil:
+		return report, fmt.Errorf("read verification registry: %w", err)
+	case data == nil:
+		addVerificationFinding(&report, limits, "verification_limit_exceeded", "error", "registry.yaml", "", "Verification input exceeded a safety bound.")
+		report.Truncated = true
+		return report, nil
+	default:
+		registry, err = config.ParseRegistry(data)
+		if err != nil {
+			return report, fmt.Errorf("load verification artifact registry: %w", err)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return report, fmt.Errorf("inspect verification registry: %w", err)
-	}
-	registry, err := config.LoadRegistry(storage)
-	if err != nil {
-		return report, fmt.Errorf("load verification artifact registry: %w", err)
 	}
 	if err := scanVerificationArtifacts(ctx, storage, registry, workspace, &report, limits); err != nil {
 		return report, err
@@ -212,28 +218,26 @@ func verifyWorkspaceRequirement(storage string, report *VerificationReport, limi
 	recordPresent := false
 	recordValid := false
 	recordSchema := 1
-	if info, err := os.Lstat(recordPath); err == nil {
-		if redirected, redirectErr := core.IsSymlinkOrReparsePoint(info, recordPath); redirectErr != nil {
-			return 0, fmt.Errorf("inspect verification requirement: %w", redirectErr)
-		} else if redirected {
-			addVerificationFinding(report, limits, "symlink_refused", "error", config.ArtifactSchemaRecordFilename, "", "Symlinks and reparse points are refused.")
+	data, err := readVerificationFile(recordPath, limits.maxBytes)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, errVerificationRedirect):
+		addVerificationFinding(report, limits, "symlink_refused", "error", config.ArtifactSchemaRecordFilename, "", "Symlinks and reparse points are refused.")
+	case err != nil:
+		return 0, fmt.Errorf("read verification requirement: %w", err)
+	case data == nil:
+		recordPresent = true
+		addVerificationFinding(report, limits, "verification_limit_exceeded", "error", config.ArtifactSchemaRecordFilename, "", "Verification input exceeded a safety bound.")
+		report.Truncated = true
+	default:
+		recordPresent = true
+		record, err := config.DecodeArtifactSchemaRecord(data)
+		if err != nil {
+			addVerificationFinding(report, limits, "workspace_schema_record_invalid", "error", config.ArtifactSchemaRecordFilename, "", "Workspace artifact schema requirement record is invalid.")
 		} else {
-			recordPresent = true
-			if info.Size() > limits.maxBytes || !info.Mode().IsRegular() {
-				addVerificationFinding(report, limits, "verification_limit_exceeded", "error", config.ArtifactSchemaRecordFilename, "", "Verification input exceeded a safety bound.")
-				report.Truncated = true
-			} else {
-				record, err := config.ReadWorkspaceSchemaRequirementLenient(storage)
-				if err != nil {
-					addVerificationFinding(report, limits, "workspace_schema_record_invalid", "error", config.ArtifactSchemaRecordFilename, "", "Workspace artifact schema requirement record is invalid.")
-				} else {
-					recordSchema = record.ArtifactSchema
-					recordValid = true
-				}
-			}
+			recordSchema = record.ArtifactSchema
+			recordValid = true
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return 0, fmt.Errorf("inspect verification requirement: %w", err)
 	}
 
 	configPath := filepath.Join(storage, "config.yaml")
@@ -354,6 +358,7 @@ func scanVerificationArtifacts(ctx context.Context, storage string, registry *co
 			return fmt.Errorf("relative verification artifact path: %w", err)
 		}
 		rel = filepath.ToSlash(rel)
+		ancestor := verificationRouteAncestor(rel, registry)
 		candidate := db.ClassifyArtifactFile(rel, registry)
 		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			candidate = db.ClassifyArtifactFile(rel+"/_.md", registry)
@@ -361,7 +366,7 @@ func scanVerificationArtifacts(ctx context.Context, storage string, registry *co
 		if entry.Type()&os.ModeSymlink != 0 && db.ClassifyArtifactFile(rel, registry) {
 			candidate = true
 		}
-		if !candidate {
+		if !ancestor && !candidate {
 			return nil
 		}
 		info, err := entry.Info()
@@ -379,7 +384,7 @@ func scanVerificationArtifacts(ctx context.Context, storage string, registry *co
 			}
 			return nil
 		}
-		if entry.IsDir() {
+		if entry.IsDir() || !candidate {
 			return nil
 		}
 		if count >= limits.maxFiles {
@@ -430,6 +435,24 @@ func scanVerificationArtifacts(ctx context.Context, storage string, registry *co
 	})
 }
 
+func verificationRouteAncestor(rel string, registry *config.RegistryConfig) bool {
+	if registry == nil {
+		registry = config.DefaultRegistry()
+	}
+	routes := []string{"queue", "archive"}
+	for _, rule := range registry.Directories {
+		routes = append(routes, rule.Path)
+	}
+	for _, route := range routes {
+		route = strings.ReplaceAll(route, `\`, "/")
+		route = filepath.ToSlash(filepath.Clean(filepath.FromSlash(route)))
+		if strings.HasPrefix(route, rel+"/") && db.ClassifyArtifactFile(route+"/_.md", registry) {
+			return true
+		}
+	}
+	return false
+}
+
 func readVerificationFile(path string, maxBytes int64) (data []byte, retErr error) {
 	before, err := os.Lstat(path)
 	if err != nil {
@@ -439,6 +462,9 @@ func readVerificationFile(path string, maxBytes int64) (data []byte, retErr erro
 		return nil, err
 	} else if redirected {
 		return nil, errVerificationRedirect
+	}
+	if !before.Mode().IsRegular() || before.Size() > maxBytes {
+		return nil, nil
 	}
 	file, err := os.Open(path)
 	if err != nil {
