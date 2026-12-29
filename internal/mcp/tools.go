@@ -122,7 +122,7 @@ func (s *Server) RegisterTools() {
 	)
 	s.addTool(
 		mcplib.NewTool("backlogit_sync_index",
-			mcplib.WithDescription("Rehydrate the SQLite index from Markdown source files"),
+			mcplib.WithDescription("Rehydrate the SQLite index from Markdown source files and report skipped artifact paths and their count"),
 		),
 		s.handleSyncIndex,
 	)
@@ -648,7 +648,7 @@ func (s *Server) RegisterTools() {
 	)
 	s.addTool(
 		mcplib.NewTool("backlogit_merge_sync",
-			mcplib.WithDescription("Perform an incremental sync of the .backlogit workspace cache. Computes a diff against the in-memory manifest and applies targeted upserts/deletes. Falls back to full rehydration when the delta exceeds the threshold."),
+			mcplib.WithDescription("Perform an incremental sync of the .backlogit workspace cache. Computes a diff against the in-memory manifest and applies targeted upserts/deletes. Falls back to full rehydration when the delta exceeds the threshold. Reports skipped artifact paths and their count."),
 			mcplib.WithBoolean("dry_run", mcplib.Description("When true, compute and return the diff without modifying the database")),
 		),
 		s.handleMergeSync,
@@ -1203,11 +1203,11 @@ func (s *Server) handleSyncIndex(ctx context.Context, _ mcplib.CallToolRequest) 
 	if _, migrateErr := core.MigrateDBOnlyLinksBeforeRehydrate(ctx, s.Workspace); migrateErr != nil {
 		return InternalError(migrateErr.Error()), nil
 	}
-	count, err := db.Rehydrate(ctx, core.WorkspaceStorageRoot(s.Workspace.RootPath), s.Workspace.DB)
+	count, skipped, err := db.RehydrateWithSkipped(ctx, core.WorkspaceStorageRoot(s.Workspace.RootPath), s.Workspace.DB)
 	if err != nil {
 		return InternalError(fmt.Sprintf("sync index: %v", err)), nil
 	}
-	return toolResultJSON(map[string]any{"indexed": count})
+	return toolResultJSON(map[string]any{"indexed": count, "skipped": skipped, "skipped_count": len(skipped)})
 }
 
 func (s *Server) handleMergeSync(ctx context.Context, request mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {

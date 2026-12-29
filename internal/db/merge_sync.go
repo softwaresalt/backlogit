@@ -55,6 +55,10 @@ type MergeSyncResult struct {
 	DryRun bool `json:"dry_run"`
 	// FallbackReason explains why the fallback was triggered when FallbackUsed is true.
 	FallbackReason string `json:"fallback_reason,omitempty"`
+	// Skipped holds workspace-relative paths of unparseable artifact candidates.
+	Skipped []string `json:"skipped"`
+	// SkippedCount is the number of unparseable artifact candidates.
+	SkippedCount int `json:"skipped_count"`
 }
 
 // MergeSync performs an incremental sync of the .backlogit workspace cache.
@@ -84,6 +88,7 @@ func MergeSync(
 
 	var result MergeSyncResult
 	result.DryRun = dryRun
+	result.Skipped = []string{}
 
 	// Step 1: Build current manifest from the filesystem.
 	current, err := BuildManifest(workspacePath)
@@ -101,6 +106,11 @@ func MergeSync(
 		// would be used, along with the computed diff, without performing the
 		// rehydrate (which clears and repopulates every table).
 		if dryRun {
+			result.Skipped, err = SkippedArtifactPaths(workspacePath)
+			if err != nil {
+				return result, manifest, fmt.Errorf("merge sync: skipped artifact paths: %w", err)
+			}
+			result.SkippedCount = len(result.Skipped)
 			result.FallbackUsed = true
 			result.FallbackReason = reason
 			result.Added = artifactSyncEntries(diff.Added)
@@ -110,14 +120,26 @@ func MergeSync(
 			return result, current, nil
 		}
 		log.Info("falling back to full rehydrate", "reason", reason)
-		_, newManifest, rehydrateErr := RehydrateWithManifest(ctx, workspacePath, database)
+		_, skipped, rehydrateErr := RehydrateWithSkipped(ctx, workspacePath, database)
 		if rehydrateErr != nil {
 			return result, manifest, fmt.Errorf("merge sync: fallback rehydrate: %w", rehydrateErr)
 		}
+		newManifest, manifestErr := BuildManifest(workspacePath)
+		if manifestErr != nil {
+			return result, manifest, fmt.Errorf("merge sync: build manifest after rehydration: %w", manifestErr)
+		}
+		result.Skipped = skipped
+		result.SkippedCount = len(skipped)
 		result.FallbackUsed = true
 		result.FallbackReason = reason
 		return result, newManifest, nil
 	}
+
+	result.Skipped, err = SkippedArtifactPaths(workspacePath)
+	if err != nil {
+		return result, manifest, fmt.Errorf("merge sync: skipped artifact paths: %w", err)
+	}
+	result.SkippedCount = len(result.Skipped)
 
 	// Step 4: Dry run — report the diff without writing to the database.
 	if dryRun {
