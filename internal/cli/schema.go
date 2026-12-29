@@ -16,6 +16,7 @@ func newSchemaCommand(cwd *string) *cobra.Command {
 		Short: "Inspect workspace and artifact schema contracts",
 	}
 	cmd.AddCommand(newSchemaShowCommand(cwd))
+	cmd.AddCommand(newSchemaVerifyCommand(cwd))
 	return cmd
 }
 
@@ -62,4 +63,66 @@ requirement is reported, not refused.`,
 	}
 	cmd.Flags().StringVar(&outputFormat, "format", "", "output format: table, json (default: human)")
 	return cmd
+}
+
+func newSchemaVerifyCommand(cwd *string) *cobra.Command {
+	var outputFormat string
+	cmd := &cobra.Command{
+		Use:   "verify",
+		Short: "Verify workspace and artifact schema contracts",
+		Long: `Read the workspace and artifact schema contracts without opening SQLite or
+writing files. Warnings do not fail verification. Exit 0 means no error
+findings, 1 means error findings, and 2 means verification could not run.`,
+		Example: `  backlogit schema verify
+  backlogit schema verify --format json`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cmd.SilenceErrors = false
+			switch outputFormat {
+			case "", "table", "json":
+			default:
+				return fmt.Errorf("--format %q is not supported on 'schema verify': allowed values are table, json", outputFormat)
+			}
+
+			report, err := schemacontract.Verify(cmd.Context(), *cwd)
+			if err != nil {
+				err = fmt.Errorf("verify schema contract: %w", err)
+				return &ExitError{Code: 2, Msg: err.Error(), Err: err}
+			}
+			if err := writeSchemaVerification(cmd, outputFormat, report); err != nil {
+				return &ExitError{Code: 2, Msg: err.Error(), Err: err}
+			}
+			if !report.OK {
+				cmd.SilenceErrors = true
+				return &ExitError{Code: 1, Msg: "schema verification found errors"}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&outputFormat, "format", "", "output format: table, json (default: human)")
+	return cmd
+}
+
+func writeSchemaVerification(cmd *cobra.Command, outputFormat string, report schemacontract.VerificationReport) error {
+	if outputFormat == "json" {
+		enc := json.NewEncoder(cmd.OutOrStdout())
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			return fmt.Errorf("write schema verification JSON: %w", err)
+		}
+		return nil
+	}
+
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(),
+		"contract format: %s\nsupported: %s\nworkspace: %s\nok: %t\ntotal: %d\ntruncated: %t\n",
+		report.ContractFormat, strings.Join(report.Supported, ", "), report.Workspace, report.OK, report.Total, report.Truncated); err != nil {
+		return fmt.Errorf("write schema verification: %w", err)
+	}
+	for _, finding := range report.Findings {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s %s: %s\n",
+			finding.Severity, finding.Code, finding.Path, finding.ID, finding.Detail); err != nil {
+			return fmt.Errorf("write schema verification finding: %w", err)
+		}
+	}
+	return nil
 }

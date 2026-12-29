@@ -31,4 +31,5 @@ Inspect workspace and artifact schema contracts
 
 * [backlogit](backlogit.md)	 - Backlogit — AI-native agile workspace
 * [backlogit schema show](backlogit_schema_show.md)	 - Show the producer and workspace artifact schema contract
+* [backlogit schema verify](backlogit_schema_verify.md)	 - Verify workspace and artifact schema contracts
 
