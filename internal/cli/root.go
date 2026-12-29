@@ -38,6 +38,36 @@ type jsonrpcInterceptor struct {
 	cmdPath string
 }
 
+func (j *jsonrpcInterceptor) writeResult() error {
+	if !j.enabled || j.buf == nil {
+		return nil
+	}
+	raw := bytes.TrimSpace(j.buf.Bytes())
+	if len(raw) == 0 {
+		return nil
+	}
+	if err := writeJSONRPCResult(j.origOut, j.cmdPath, raw); err != nil {
+		return err
+	}
+	j.wrapped = true
+	return nil
+}
+
+func (j *jsonrpcInterceptor) writeError(err error) error {
+	if !j.enabled {
+		return nil
+	}
+	b, wrapErr := format.WrapError(j.cmdPath, format.ErrCodeServerError, err.Error())
+	if wrapErr != nil {
+		return wrapErr
+	}
+	if _, writeErr := fmt.Fprintf(j.origOut, "%s\n", b); writeErr != nil {
+		return fmt.Errorf("write JSON-RPC error response: %w", writeErr)
+	}
+	j.wrapped = true
+	return nil
+}
+
 var versionTemplateOnce sync.Once
 
 // Execute creates the root command and runs it. When --jsonrpc is active and
@@ -78,7 +108,7 @@ func Execute() error {
 	if !jsonrpcRequested {
 		return err
 	}
-	if err != nil && jsonrpcRequested {
+	if !jctx.wrapped && err != nil {
 		cmdPath := jctx.cmdPath
 		if cmdPath == "" {
 			cmdPath = "backlogit"
@@ -123,16 +153,16 @@ func Execute() error {
 	captured, _ := root.OutOrStdout().(*bytes.Buffer)
 	if jctx.wrapped {
 		if captured == nil {
-			return nil
+			return err
 		}
 		raw := bytes.TrimSpace(captured.Bytes())
 		if len(raw) == 0 {
-			return nil
+			return err
 		}
-		if _, err = fmt.Fprintf(origOut, "%s\n", raw); err != nil {
-			return fmt.Errorf("write JSON-RPC captured response: %w", err)
+		if _, writeErr := fmt.Fprintf(origOut, "%s\n", raw); writeErr != nil {
+			return fmt.Errorf("write JSON-RPC captured response: %w", writeErr)
 		}
-		return nil
+		return err
 	}
 	cmdPath := jctx.cmdPath
 	if cmdPath == "" && executed != nil {
@@ -197,28 +227,7 @@ stash follow-up work for later planning.`,
 			return nil
 		},
 		PersistentPostRunE: func(_ *cobra.Command, _ []string) error {
-			if !jctx.enabled || jctx.buf == nil {
-				return nil
-			}
-			raw := bytes.TrimSpace(jctx.buf.Bytes())
-			if len(raw) == 0 {
-				return nil
-			}
-			var result any
-			if len(raw) > 0 {
-				if err := json.Unmarshal(raw, &result); err != nil {
-					result = string(raw)
-				}
-			}
-			b, err := format.WrapResult(jctx.cmdPath, result)
-			if err != nil {
-				return err
-			}
-			if _, err = fmt.Fprintf(jctx.origOut, "%s\n", b); err != nil {
-				return fmt.Errorf("write JSON-RPC post-run response: %w", err)
-			}
-			jctx.wrapped = true
-			return nil
+			return jctx.writeResult()
 		},
 	}
 	root.SetContext(context.WithValue(context.Background(), versionLatestLookupContextKey{}, latestLookup))
@@ -250,7 +259,7 @@ stash follow-up work for later planning.`,
 	root.AddCommand(NewCustodyCmd(&cwd))
 	root.AddCommand(newDeliberateCommand(&cwd))
 	root.AddCommand(NewMetadataCmd(&cwd))
-	root.AddCommand(newSchemaCommand(&cwd))
+	root.AddCommand(newSchemaCommand(&cwd, jctx))
 	root.AddCommand(newArchiveCommand(&cwd))
 	root.AddCommand(newMigrateCommand(&cwd))
 	root.AddCommand(newAdoptCommand(&cwd))

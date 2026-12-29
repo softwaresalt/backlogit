@@ -10,13 +10,13 @@ import (
 	"github.com/softwaresalt/backlogit/internal/schemacontract"
 )
 
-func newSchemaCommand(cwd *string) *cobra.Command {
+func newSchemaCommand(cwd *string, jctx *jsonrpcInterceptor) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "schema",
 		Short: "Inspect workspace and artifact schema contracts",
 	}
 	cmd.AddCommand(newSchemaShowCommand(cwd))
-	cmd.AddCommand(newSchemaVerifyCommand(cwd))
+	cmd.AddCommand(newSchemaVerifyCommand(cwd, jctx))
 	return cmd
 }
 
@@ -65,35 +65,40 @@ requirement is reported, not refused.`,
 	return cmd
 }
 
-func newSchemaVerifyCommand(cwd *string) *cobra.Command {
+func newSchemaVerifyCommand(cwd *string, jctx *jsonrpcInterceptor) *cobra.Command {
 	var outputFormat string
 	cmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Verify workspace and artifact schema contracts",
 		Long: `Read the workspace and artifact schema contracts without opening SQLite or
 writing files. Warnings do not fail verification. Exit 0 means no error
-findings, 1 means error findings, and 2 means verification could not run.`,
+findings, 1 means error findings, and 2 means verification could not run.
+With --jsonrpc, findings are returned as a result; operational failures are errors.`,
 		Example: `  backlogit schema verify
   backlogit schema verify --format json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cmd.SilenceErrors = false
+			cmd.SilenceErrors = jctx.enabled
 			switch outputFormat {
 			case "", "table", "json":
 			default:
-				return fmt.Errorf("--format %q is not supported on 'schema verify': allowed values are table, json", outputFormat)
+				err := fmt.Errorf("--format %q is not supported on 'schema verify': allowed values are table, json", outputFormat)
+				return schemaVerificationFailure(jctx, &ExitError{Code: 2, Msg: err.Error(), Err: err})
 			}
 
 			report, err := schemacontract.Verify(cmd.Context(), *cwd)
 			if err != nil {
 				err = fmt.Errorf("verify schema contract: %w", err)
-				return &ExitError{Code: 2, Msg: err.Error(), Err: err}
+				return schemaVerificationFailure(jctx, &ExitError{Code: 2, Msg: err.Error(), Err: err})
 			}
 			if err := writeSchemaVerification(cmd, outputFormat, report); err != nil {
-				return &ExitError{Code: 2, Msg: err.Error(), Err: err}
+				return schemaVerificationFailure(jctx, &ExitError{Code: 2, Msg: err.Error(), Err: err})
 			}
 			if !report.OK {
 				cmd.SilenceErrors = true
+				if err := jctx.writeResult(); err != nil {
+					return &ExitError{Code: 2, Msg: err.Error(), Err: err}
+				}
 				return &ExitError{Code: 1, Msg: "schema verification found errors"}
 			}
 			return nil
@@ -101,6 +106,13 @@ findings, 1 means error findings, and 2 means verification could not run.`,
 	}
 	cmd.Flags().StringVar(&outputFormat, "format", "", "output format: table, json (default: human)")
 	return cmd
+}
+
+func schemaVerificationFailure(jctx *jsonrpcInterceptor, err error) error {
+	if wrapErr := jctx.writeError(err); wrapErr != nil {
+		return &ExitError{Code: 2, Msg: wrapErr.Error(), Err: wrapErr}
+	}
+	return err
 }
 
 func writeSchemaVerification(cmd *cobra.Command, outputFormat string, report schemacontract.VerificationReport) error {
