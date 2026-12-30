@@ -284,7 +284,7 @@ func BuildManifest(workspacePath string) (map[string]FileEntry, error) {
 			kind = FileKindOther
 			if ClassifyArtifactFile(relPath, registry) {
 				kind = FileKindArtifact
-			} else if legacy && !artifactFileExcluded(relPath) && (artifactPathWithin(relPath, "tasks") || ClassifyFile(relPath) == FileKindArtifact) {
+			} else if legacy && !artifactFileExcluded(relPath) && artifactPathWithin(relPath, "tasks") {
 				// Keep the historical manifest locations when no registry exists;
 				// rehydration also accepts legacy tasks without counting skips.
 				kind = FileKindArtifact

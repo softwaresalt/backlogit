@@ -131,10 +131,13 @@ func TestMergeSync_DetectsAndRemovesDeletedArtifact(t *testing.T) {
 }
 
 func TestMergeSync_DetectsRelocationAsUpdate(t *testing.T) {
-	ws, database, manifest := setupSyncWorkspace(t)
+	ws, database, _ := setupSyncWorkspace(t)
 	ctx := context.Background()
 
 	// Simulate a status-driven relocation: remove from queue/, add to done/.
+	require.NoError(t, os.WriteFile(filepath.Join(ws, "registry.yaml"), []byte("directories:\n  - path: done\n"), 0o644))
+	manifest, err := db.BuildManifest(ws)
+	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(ws, "done"), 0o755))
 	require.NoError(t, os.Rename(
 		filepath.Join(ws, "queue", "001-F.md"),

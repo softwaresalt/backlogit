@@ -108,7 +108,7 @@ func verifyWithLimits(ctx context.Context, workspacePath string, limits verifica
 	}
 	report.Workspace = strconv.Itoa(workspace)
 	registry := config.DefaultRegistry()
-	data, err := readVerificationFile(registryPath, limits.maxBytes)
+	data, err := readVerificationFileAt(storage, "registry.yaml", limits.maxBytes)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case errors.Is(err, errVerificationRedirect):
@@ -165,6 +165,20 @@ func resolveVerificationStorage(path string) (string, string, error) {
 			return absolute, "", nil
 		}
 	}
+	if selected, explicit := os.LookupEnv("BACKLOGIT_WORKSPACE_DIR"); explicit {
+		valid := false
+		for _, candidate := range candidates {
+			if candidate == selected {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			_, err := core.ResolveStorageRoot(absolute)
+			return "", "", fmt.Errorf("resolve verification storage: %w", err)
+		}
+		candidates = []string{selected}
+	}
 	var existing []string
 	for _, candidate := range candidates {
 		candidatePath := filepath.Join(absolute, candidate)
@@ -191,6 +205,14 @@ func resolveVerificationStorage(path string) (string, string, error) {
 	}
 	storage, err := core.ResolveStorageRoot(absolute)
 	if errors.Is(err, os.ErrNotExist) {
+		if selected, explicit := os.LookupEnv("BACKLOGIT_WORKSPACE_DIR"); explicit {
+			for _, candidate := range existing {
+				if filepath.Base(candidate) == selected {
+					return candidate, "", nil
+				}
+			}
+			return "", "", fmt.Errorf("resolve verification storage: %w", err)
+		}
 		if len(existing) == 1 {
 			return existing[0], "", nil
 		}
@@ -214,11 +236,10 @@ func verificationRedirect(path string) (bool, error) {
 }
 
 func verifyWorkspaceRequirement(storage string, report *VerificationReport, limits verificationLimits) (int, error) {
-	recordPath := filepath.Join(storage, config.ArtifactSchemaRecordFilename)
 	recordPresent := false
 	recordValid := false
 	recordSchema := 1
-	data, err := readVerificationFile(recordPath, limits.maxBytes)
+	data, err := readVerificationFileAt(storage, config.ArtifactSchemaRecordFilename, limits.maxBytes)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case errors.Is(err, errVerificationRedirect):
@@ -268,18 +289,11 @@ func verifyWorkspaceRequirement(storage string, report *VerificationReport, limi
 }
 
 func readVerificationEncoding(path string, maxBytes int64) (int, bool, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return 1, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxBytes {
-		return 0, false, errVerificationLimit
-	}
 	data, err := readVerificationFile(path, maxBytes)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 1, false, nil
+		}
 		return 0, false, err
 	}
 	if data == nil {
@@ -367,6 +381,9 @@ func scanVerificationArtifacts(ctx context.Context, storage string, registry *co
 			candidate = true
 		}
 		if !ancestor && !candidate {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		info, err := entry.Info()
@@ -398,7 +415,7 @@ func scanVerificationArtifacts(ctx context.Context, storage string, registry *co
 			report.Truncated = true
 			return nil
 		}
-		data, err := readVerificationFile(path, limits.maxBytes)
+		data, err := readVerificationFileAt(storage, rel, limits.maxBytes)
 		if err != nil {
 			if errors.Is(err, errVerificationRedirect) {
 				addVerificationFinding(report, limits, "symlink_refused", "error", rel, "", "Symlinks and reparse points are refused.")
@@ -493,39 +510,44 @@ func verificationRouteAncestor(rel string, registry *config.RegistryConfig) bool
 	return false
 }
 
-func readVerificationFile(path string, maxBytes int64) (data []byte, retErr error) {
-	before, err := os.Lstat(path)
+func readVerificationFile(path string, maxBytes int64) ([]byte, error) {
+	absolute, err := filepath.Abs(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("resolve verification path: %w", err)
 	}
-	if redirected, err := core.IsSymlinkOrReparsePoint(before, path); err != nil {
-		return nil, err
-	} else if redirected {
-		return nil, errVerificationRedirect
+	root := filepath.Dir(absolute)
+	for parent := root; ; parent = filepath.Dir(parent) {
+		found := false
+		for _, candidate := range core.WorkspaceRootCandidates() {
+			if filepath.Base(parent) == candidate {
+				root = parent
+				found = true
+				break
+			}
+		}
+		if found || parent == filepath.Dir(parent) {
+			break
+		}
 	}
-	if !before.Mode().IsRegular() || before.Size() > maxBytes {
-		return nil, nil
-	}
-	file, err := os.Open(path)
+	rel, err := filepath.Rel(root, absolute)
 	if err != nil {
+		return nil, fmt.Errorf("relative verification path: %w", err)
+	}
+	return readVerificationFileAt(root, rel, maxBytes)
+}
+
+func readVerificationFileAt(root, rel string, maxBytes int64) (data []byte, retErr error) {
+	file, err := openVerificationFile(root, filepath.FromSlash(rel))
+	if err != nil {
+		if errors.Is(err, errVerificationRedirect) {
+			return nil, errVerificationRedirect
+		}
 		return nil, err
 	}
 	defer func() { retErr = errors.Join(retErr, file.Close()) }()
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
-	}
-	if !os.SameFile(before, info) {
-		return nil, errVerificationRedirect
-	}
-	after, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if redirected, err := core.IsSymlinkOrReparsePoint(after, path); err != nil {
-		return nil, err
-	} else if redirected || !os.SameFile(before, after) {
-		return nil, errVerificationRedirect
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil, nil
@@ -538,6 +560,19 @@ func readVerificationFile(path string, maxBytes int64) (data []byte, retErr erro
 		return nil, nil
 	}
 	return data, nil
+}
+
+func verificationPathParts(rel string) ([]string, error) {
+	if rel == "." || !filepath.IsLocal(rel) || filepath.IsAbs(rel) || strings.Contains(rel, ":") {
+		return nil, fmt.Errorf("verification path is outside storage: %w", os.ErrInvalid)
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, `/\`) {
+			return nil, fmt.Errorf("verification path is outside storage: %w", os.ErrInvalid)
+		}
+	}
+	return parts, nil
 }
 
 func addVerificationFinding(report *VerificationReport, limits verificationLimits, code, severity, path, id, detail string) {

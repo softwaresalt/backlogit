@@ -4,16 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"time"
-
 	"errors"
 	"fmt"
-	"github.com/softwaresalt/backlogit/internal/models"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	blErrors "github.com/softwaresalt/backlogit/internal/errors"
+	"github.com/softwaresalt/backlogit/internal/models"
 )
 
 // mergeSyncFallbackThreshold is the maximum number of changed files before
@@ -152,6 +152,16 @@ func MergeSync(
 	for _, r := range diff.Relocated {
 		upsertTargets = append(upsertTargets, r.Entry)
 	}
+	alreadyTargeted := make(map[string]bool, len(upsertTargets))
+	for _, entry := range upsertTargets {
+		alreadyTargeted[entry.RelPath] = true
+	}
+	for _, entry := range survivingArtifactSources(diff, manifest, current, result.Skipped) {
+		if !alreadyTargeted[entry.RelPath] {
+			upsertTargets = append(upsertTargets, entry)
+		}
+	}
+	sort.Slice(upsertTargets, func(i, j int) bool { return upsertTargets[i].RelPath < upsertTargets[j].RelPath })
 
 	// failedPaths accumulates RelPath values for artifacts that failed to parse
 	// or upsert. After the transaction, their prior manifest entries are restored
@@ -351,6 +361,43 @@ func MergeSync(
 	}
 
 	return result, current, nil
+}
+
+// survivingArtifactSources refreshes the last valid current source for an ID
+// whose old source disappeared or stopped routing. Full rehydration walks paths
+// in lexical order, so the last valid source is the indexed winner.
+func survivingArtifactSources(diff DiffResult, manifest, current map[string]FileEntry, skipped []string) []FileEntry {
+	skippedPaths := make(map[string]bool, len(skipped))
+	for _, path := range skipped {
+		skippedPaths[path] = true
+	}
+	affected := make(map[string]bool)
+	for _, old := range diff.Deleted {
+		if old.Kind == FileKindArtifact && old.ItemID != "" {
+			affected[old.ItemID] = true
+		}
+	}
+	for _, entry := range diff.Changed {
+		old, ok := manifest[entry.RelPath]
+		if ok && old.Kind == FileKindArtifact && old.ItemID != "" &&
+			(entry.Kind != FileKindArtifact || entry.ItemID != old.ItemID) {
+			affected[old.ItemID] = true
+		}
+	}
+	winners := make(map[string]FileEntry)
+	for _, entry := range current {
+		if !affected[entry.ItemID] || entry.Kind != FileKindArtifact || skippedPaths[entry.RelPath] {
+			continue
+		}
+		if winner, ok := winners[entry.ItemID]; !ok || entry.RelPath > winner.RelPath {
+			winners[entry.ItemID] = entry
+		}
+	}
+	var sources []FileEntry
+	for _, entry := range winners {
+		sources = append(sources, entry)
+	}
+	return sources
 }
 
 // artifactRemovals includes old artifact IDs lost to routing or frontmatter

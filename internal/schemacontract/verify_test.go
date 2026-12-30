@@ -242,3 +242,92 @@ func TestB05VerificationIgnoresUnconfiguredRedirects(t *testing.T) {
 	assert.True(t, report.OK)
 	assert.Empty(t, report.Findings)
 }
+
+func TestR2VerificationRefusesRedirectedAncestor(t *testing.T) {
+	root := t.TempDir()
+	storage := filepath.Join(root, ".backlogit")
+	require.NoError(t, os.MkdirAll(filepath.Join(storage, "queue"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "private.md"), []byte("private"), 0o600))
+	for _, tc := range []struct {
+		name   string
+		target string
+	}{
+		{"outside", outside},
+		{"inside", filepath.Join(storage, "queue")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "inside" {
+				require.NoError(t, os.WriteFile(filepath.Join(tc.target, "private.md"), []byte("private"), 0o600))
+			}
+			link := filepath.Join(storage, "queue", tc.name)
+			if err := os.Symlink(tc.target, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			_, err := readVerificationFile(filepath.Join(link, "private.md"), 100)
+			assert.ErrorIs(t, err, errVerificationRedirect)
+		})
+	}
+	if runtime.GOOS == "windows" {
+		link := filepath.Join(storage, "queue", "junction")
+		if err := exec.Command("cmd", "/c", "mklink", "/J", link, outside).Run(); err == nil {
+			_, err := readVerificationFile(filepath.Join(link, "private.md"), 100)
+			assert.ErrorIs(t, err, errVerificationRedirect)
+		}
+	}
+}
+
+func TestR2VerificationExplicitMissingSelectionDoesNotFallBack(t *testing.T) {
+	root := t.TempDir()
+	storage := filepath.Join(root, ".backlogit")
+	require.NoError(t, os.MkdirAll(storage, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+	t.Setenv("BACKLOGIT_WORKSPACE_DIR", ".backlog")
+	_, err := Verify(context.Background(), root)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	assert.ErrorContains(t, err, ".backlog")
+}
+
+func TestR2VerificationPrunesExcludedDirectories(t *testing.T) {
+	root := t.TempDir()
+	storage := filepath.Join(root, ".backlogit")
+	require.NoError(t, os.MkdirAll(filepath.Join(storage, "reports", "nested"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(storage, "templates"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "reports", "nested", "broken.md"), []byte("---\ninvalid\n"), 0o600))
+	report, err := Verify(context.Background(), root)
+	require.NoError(t, err)
+	assert.True(t, report.OK)
+	assert.Empty(t, report.Findings)
+	// A callback observing an excluded directory must not read its children.
+	// WalkDir's post-order file entry is therefore absent from the result.
+	if runtime.GOOS == "windows" {
+		return
+	}
+	require.NoError(t, os.Chmod(filepath.Join(storage, "reports"), 0))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(storage, "reports"), 0o755) })
+	if _, err := os.ReadDir(filepath.Join(storage, "reports")); err == nil {
+		t.Skip("current user can read directories without permissions")
+	}
+	report, err = Verify(context.Background(), root)
+	require.NoError(t, err)
+	assert.True(t, report.OK)
+}
+
+func TestR2ShowReadsRequirementWithoutConfig(t *testing.T) {
+	for _, dir := range []string{".backlog", ".backlogit"} {
+		t.Run(dir, func(t *testing.T) {
+			root := t.TempDir()
+			storage := filepath.Join(root, dir)
+			require.NoError(t, os.MkdirAll(storage, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(storage, "artifact-schema.yaml"), []byte("contract_format: \"1\"\nartifact_schema: 99\n"), 0o600))
+			contract, err := BuildContract(root)
+			require.NoError(t, err)
+			assert.Equal(t, "99", contract.Contracts["artifact-schema"].Workspace)
+			contract, err = BuildContract(storage)
+			require.NoError(t, err)
+			assert.Equal(t, "99", contract.Contracts["artifact-schema"].Workspace)
+		})
+	}
+}
