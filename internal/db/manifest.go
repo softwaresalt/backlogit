@@ -89,7 +89,8 @@ type RelocationEntry struct {
 type DiffResult struct {
 	// Added holds files present in current but absent from old.
 	Added []FileEntry
-	// Changed holds files present in both snapshots but with differing mtime or size.
+	// Changed holds files present in both snapshots but with differing mtime,
+	// size, file kind, or artifact ID.
 	Changed []FileEntry
 	// Deleted holds files present in old but absent from current, excluding relocated files.
 	Deleted []FileEntry
@@ -146,8 +147,8 @@ func ComputeDiff(old, current map[string]FileEntry) DiffResult {
 
 	for path, curr := range current {
 		if prev, exists := old[path]; exists {
-			// Path present in both: check for content change via mtime or size.
-			if !curr.ModTime.Equal(prev.ModTime) || curr.Size != prev.Size {
+			// Routing changes can alter the kind or ID without touching the file.
+			if !curr.ModTime.Equal(prev.ModTime) || curr.Size != prev.Size || curr.Kind != prev.Kind || curr.ItemID != prev.ItemID {
 				result.Changed = append(result.Changed, curr)
 			}
 			// Unchanged files are silently skipped.

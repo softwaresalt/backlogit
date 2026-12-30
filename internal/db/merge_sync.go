@@ -98,6 +98,7 @@ func MergeSync(
 
 	// Step 2: Compute diff against the prior manifest.
 	diff := ComputeDiff(manifest, current)
+	removedArtifacts := artifactRemovals(diff, manifest, current)
 
 	// Step 3: Fall back to full rehydrate when the delta exceeds the threshold.
 	fallback, reason := ShouldFallback(diff, len(manifest), mergeSyncFallbackThreshold)
@@ -115,7 +116,7 @@ func MergeSync(
 			result.FallbackReason = reason
 			result.Added = artifactSyncEntries(diff.Added)
 			result.Changed = artifactSyncEntries(diff.Changed)
-			result.Deleted = artifactSyncEntries(diff.Deleted)
+			result.Deleted = artifactSyncEntries(removedArtifacts)
 			result.Relocated = relocationSyncEntries(diff.Relocated)
 			return result, current, nil
 		}
@@ -145,7 +146,7 @@ func MergeSync(
 	if dryRun {
 		result.Added = artifactSyncEntries(diff.Added)
 		result.Changed = artifactSyncEntries(diff.Changed)
-		result.Deleted = artifactSyncEntries(diff.Deleted)
+		result.Deleted = artifactSyncEntries(removedArtifacts)
 		result.Relocated = relocationSyncEntries(diff.Relocated)
 		return result, current, nil
 	}
@@ -264,10 +265,7 @@ func MergeSync(
 	// in result.Deleted. Failed deletes restore the prior manifest entry so the deletion is
 	// retried on the next MergeSync call.
 	var successfulDeletes []FileEntry
-	for _, entry := range diff.Deleted {
-		if entry.Kind != FileKindArtifact || entry.ItemID == "" {
-			continue
-		}
+	for _, entry := range removedArtifacts {
 		if delErr := DeleteItemCascade(ctx, database, entry.ItemID); delErr != nil {
 			// Tolerate ErrNotFound — item may already be absent from the index.
 			if !errors.Is(delErr, blErrors.ErrNotFound) {
@@ -361,12 +359,40 @@ func MergeSync(
 	return result, current, nil
 }
 
+// artifactRemovals includes old artifact IDs lost to routing or frontmatter
+// transitions as well as physically deleted artifacts. An ID still claimed by
+// another current artifact must not be removed from the shared index.
+func artifactRemovals(diff DiffResult, manifest, current map[string]FileEntry) []FileEntry {
+	var removals []FileEntry
+	currentIDs := make(map[string]bool)
+	for _, entry := range current {
+		if entry.Kind == FileKindArtifact && entry.ItemID != "" {
+			currentIDs[entry.ItemID] = true
+		}
+	}
+	add := func(entry FileEntry) {
+		if entry.Kind == FileKindArtifact && entry.ItemID != "" && !currentIDs[entry.ItemID] {
+			removals = append(removals, entry)
+			currentIDs[entry.ItemID] = true
+		}
+	}
+	for _, entry := range diff.Deleted {
+		add(entry)
+	}
+	for _, entry := range diff.Changed {
+		if previous, ok := manifest[entry.RelPath]; ok && (entry.Kind != FileKindArtifact || entry.ItemID != previous.ItemID) {
+			add(previous)
+		}
+	}
+	return removals
+}
+
 // artifactSyncEntries converts a slice of FileEntry values to SyncEntry values,
 // filtering out entries without an ItemID (non-artifact files).
 func artifactSyncEntries(entries []FileEntry) []SyncEntry {
 	out := make([]SyncEntry, 0, len(entries))
 	for _, e := range entries {
-		if e.ItemID == "" {
+		if e.Kind != FileKindArtifact || e.ItemID == "" {
 			continue
 		}
 		out = append(out, SyncEntry{ID: e.ItemID, Path: e.RelPath})
