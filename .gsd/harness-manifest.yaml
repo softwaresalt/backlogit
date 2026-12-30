@@ -395,7 +395,7 @@ artifacts:
   - path: ".github/instructions/copilot-code-review.instructions.md"
     primitive: 7
     template: "templates/instructions/copilot-code-review.instructions.md.tmpl"
-    checksum: "293dc7102d54f4f4b60b1f1b2ab6445d27dd4850850a212c44d055952fca12e9"
+    checksum: "82ebea6be8c5bc7d17ef5af1568f0780248927c6efdb4cd138b285b33132a023"
     note: "GitHub Copilot code-review focus instruction; installed 2026-08-30 (adversarial-verification pass) because this workspace is GitHub-hosted (origin -> github.com/softwaresalt/backlogit) and verify-harness requires the focus surface. Rendered byte-identically from the 1.5.0 template with PROJECT_NAME=backlogit and a Go/backlogit-specific HARNESS_ENFORCED_SUMMARY; applyTo '**' and excludeAgent 'cloud-agent' preserved. Complements — does not replace — the hand-authored .github/copilot-review-instructions.md. Base-branch activated: takes effect for code review only after merge. Checksum is EOL-normalized (LF), matching this manifest's convention. 073-DL E5: the HARNESS_ENFORCED_SUMMARY render input and this rendered consumer were migrated together to the governed `go test -timeout=30m ./...` budget."
   - path: ".github/instructions/coding-discipline.instructions.md"
     primitive: 5

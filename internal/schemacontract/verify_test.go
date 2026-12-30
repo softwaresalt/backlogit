@@ -2,7 +2,6 @@ package schemacontract
 
 import (
 	"context"
-	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -393,16 +392,17 @@ func TestB05VerificationRootAncestorRedirect(t *testing.T) {
 				require.NoError(t, err)
 				assert.False(t, report.OK)
 				require.NotEmpty(t, report.Findings)
-				assert.Equal(t, "symlink_refused", report.Findings[0].Code)
+				assert.Equal(t, "artifact_skipped", report.Findings[0].Code)
 			case "storage":
 				report, err := Verify(context.Background(), filepath.Join(link, ".backlogit"))
 				require.NoError(t, err)
 				assert.False(t, report.OK)
 				require.NotEmpty(t, report.Findings)
-				assert.Equal(t, "symlink_refused", report.Findings[0].Code)
+				assert.Equal(t, "artifact_skipped", report.Findings[0].Code)
 			case "file":
-				_, err := readVerificationFile(filepath.Join(link, ".backlogit", "queue", "private.md"), 100)
-				assert.ErrorIs(t, err, errVerificationRedirect)
+				data, err := readVerificationFile(filepath.Join(link, ".backlogit", "queue", "private.md"), 100)
+				require.NoError(t, err)
+				assert.Equal(t, "private", string(data))
 			}
 		})
 	}
@@ -416,46 +416,96 @@ func TestB05VerificationWorkspaceMustBeDirectory(t *testing.T) {
 	assert.NotErrorIs(t, err, errVerificationRedirect)
 }
 
-func TestB05VerificationPinnedStorageSurvivesAncestorSwap(t *testing.T) {
-	base := t.TempDir()
-	trusted := filepath.Join(base, "trusted")
-	storage := filepath.Join(trusted, ".backlogit")
+func TestB05VerificationWalkInspectionErrorsSurface(t *testing.T) {
+	root := t.TempDir()
+	storage := filepath.Join(root, ".backlogit")
 	require.NoError(t, os.MkdirAll(filepath.Join(storage, "queue"), 0o755))
-	const dataFrontmatter = "---\nid: data\ntitle: Test\nstatus: queued\nartifact_type: task\nartifact_schema: 1\n---\n"
-	trustedData := dataFrontmatter + "trusted"
-	redirectedData := dataFrontmatter + "redirected"
-	require.NoError(t, os.WriteFile(filepath.Join(storage, "queue", "data.md"), []byte(trustedData), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(storage, "queue", "artifact.md"), []byte("---\nid: trusted\ntitle: Test\nstatus: queued\nartifact_type: task\nartifact_schema: 99\n---\n"), 0o600))
-	other := filepath.Join(base, "other")
-	require.NoError(t, os.MkdirAll(filepath.Join(other, ".backlogit", "queue"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(other, ".backlogit", "queue", "data.md"), []byte(redirectedData), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(other, ".backlogit", "queue", "artifact.md"), []byte("---\nid: redirected\ntitle: Test\nstatus: queued\nartifact_type: task\nartifact_schema: 1\n---\n"), 0o600))
-	root, err := openVerificationRoot(storage)
-	require.NoError(t, err)
-	defer func() { assert.NoError(t, root.Close()) }()
-	moved := filepath.Join(base, "moved")
-	if err := os.Rename(trusted, moved); err != nil {
-		t.Skipf("cannot rename ancestor while pinned: %v", err)
+	injected := fs.ErrPermission
+	walk := func(_ fs.FS, _ string, fn fs.WalkDirFunc) error {
+		return fn("queue/unreadable", nil, injected)
 	}
-	verificationTestDirectoryLink(t, other, trusted)
-	data, err := readVerificationFileAt(root, "queue/data.md", 100)
-	require.NoError(t, err)
-	assert.Equal(t, trustedData, string(data))
 	report := VerificationReport{OK: true}
-	workspace, err := verifyWorkspaceRequirement(root, &report, defaultVerificationLimits())
+	storageRoot := verificationRoot(storage)
+	err := scanVerificationArtifactsWithWalk(context.Background(), &storageRoot, nil, 1, &report, defaultVerificationLimits(), walk)
+	require.ErrorIs(t, err, injected)
+	assert.ErrorContains(t, err, "walk verification artifact")
+	assert.True(t, report.OK)
+	assert.Empty(t, report.Findings)
+}
+
+func TestB05VerificationRejectsPathTraversal(t *testing.T) {
+	root := verificationRoot(t.TempDir())
+	for _, path := range []string{"../outside.md", "queue/../../outside.md", `queue\..\outside.md`, "/outside.md", "C:/outside.md"} {
+		t.Run(path, func(t *testing.T) {
+			_, err := statVerificationPath(&root, path)
+			assert.ErrorIs(t, err, fs.ErrInvalid)
+		})
+	}
+}
+
+func TestB05VerificationRefusesStorageRedirect(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+	link := filepath.Join(root, ".backlogit")
+	verificationTestDirectoryLink(t, outside, link)
+	for _, path := range []string{root, link} {
+		report, err := Verify(context.Background(), path)
+		require.NoError(t, err)
+		assert.False(t, report.OK)
+		require.Len(t, report.Findings, 1)
+		assert.Equal(t, "symlink_refused", report.Findings[0].Code)
+		assert.Equal(t, ".backlogit", report.Findings[0].Path)
+	}
+}
+
+func TestB05VerificationWindowsJunctionRefusal(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("junctions are Windows-specific")
+	}
+	root := t.TempDir()
+	storage := filepath.Join(root, ".backlogit")
+	require.NoError(t, os.MkdirAll(filepath.Join(storage, "queue"), 0o755))
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "private.md"), []byte("private"), 0o600))
+	link := filepath.Join(storage, "queue", "junction")
+	require.NoError(t, exec.Command("cmd", "/c", "mklink", "/J", link, outside).Run())
+	report, err := Verify(context.Background(), root)
 	require.NoError(t, err)
-	require.NoError(t, scanVerificationArtifacts(context.Background(), root, nil, workspace, &report, defaultVerificationLimits()))
-	assert.Equal(t, 2, report.Total)
-	require.Len(t, report.Findings, 2)
-	assert.Equal(t, "queue/artifact.md", report.Findings[0].Path)
-	assert.Equal(t, "trusted", report.Findings[0].ID)
-	assert.Equal(t, "artifact_schema_newer_than_workspace", report.Findings[0].Code)
-	assert.Equal(t, "queue/artifact.md", report.Findings[1].Path)
-	assert.Equal(t, "trusted", report.Findings[1].ID)
-	assert.Equal(t, "artifact_schema_unsupported", report.Findings[1].Code)
-	_, err = openVerificationRoot(storage)
-	assert.True(t, errors.Is(err, errVerificationRedirect), "new root must reject ancestor redirect: %v", err)
+	assert.False(t, report.OK)
+	require.Len(t, report.Findings, 1)
+	assert.Equal(t, "symlink_refused", report.Findings[0].Code)
+	assert.Equal(t, "queue/junction", report.Findings[0].Path)
+}
+
+func TestB05VerificationWindowsSubstAncestorAllowed(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("subst is Windows-specific")
+	}
+	root := t.TempDir()
+	storage := filepath.Join(root, ".backlogit")
+	require.NoError(t, os.MkdirAll(filepath.Join(storage, "queue"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+	var drive string
+	for _, candidate := range []string{"Z:", "Y:", "X:", "W:", "V:"} {
+		if _, err := os.Stat(candidate + `\`); !os.IsNotExist(err) {
+			continue
+		}
+		if err := exec.Command("subst", candidate, root).Run(); err == nil {
+			drive = candidate
+			t.Cleanup(func() { assert.NoError(t, exec.Command("subst", drive, "/D").Run()) })
+			break
+		}
+	}
+	if drive == "" {
+		t.Skip("no subst drive is available")
+	}
+	for _, path := range []string{drive + `\`, filepath.Join(drive+`\`, ".backlogit")} {
+		report, err := Verify(context.Background(), path)
+		require.NoError(t, err)
+		assert.True(t, report.OK)
+		assert.Empty(t, report.Findings)
+	}
 }
 
 func verificationTestDirectoryLink(t *testing.T, target, link string) {

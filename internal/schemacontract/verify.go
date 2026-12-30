@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -46,6 +45,8 @@ type verificationLimits struct {
 	maxFiles    int
 	maxBytes    int64
 }
+
+type verificationRoot string
 
 var (
 	errVerificationEncoding = errors.New("invalid workspace artifact schema encoding")
@@ -86,7 +87,6 @@ func verifyWithLimits(ctx context.Context, workspacePath string, limits verifica
 		return report, nil
 	}
 
-	defer func() { retErr = errors.Join(retErr, storage.Close()) }()
 	if redirected, err := verificationRedirect(storage, "config.yaml"); err != nil {
 		return report, fmt.Errorf("inspect verification config: %w", err)
 	} else if redirected {
@@ -146,16 +146,9 @@ func resolveVerificationStorage(path string) (root *verificationRoot, redirected
 		return nil, "", fmt.Errorf("inspect verification workspace: %w", err)
 	}
 	candidates := core.WorkspaceRootCandidates()
-	defer func() {
-		if workspace != nil {
-			retErr = errors.Join(retErr, workspace.Close())
-		}
-	}()
 	for _, candidate := range candidates {
 		if filepath.Base(absolute) == candidate {
-			root = workspace
-			workspace = nil
-			return root, "", nil
+			return workspace, "", nil
 		}
 	}
 	selected, explicit := os.LookupEnv("BACKLOGIT_WORKSPACE_DIR")
@@ -222,7 +215,7 @@ func resolveVerificationStorage(path string) (root *verificationRoot, redirected
 		if errors.Is(err, errVerificationRedirect) {
 			return nil, existing[0], nil
 		}
-		return nil, "", fmt.Errorf("pin verification storage: %w", err)
+		return nil, "", fmt.Errorf("open verification storage: %w", err)
 	}
 	return root, "", nil
 }
@@ -373,16 +366,16 @@ func readVerificationEncoding(root *verificationRoot, maxBytes int64) (int, bool
 }
 
 func scanVerificationArtifacts(ctx context.Context, storage *verificationRoot, registry *config.RegistryConfig, workspace int, report *VerificationReport, limits verificationLimits) error {
+	return scanVerificationArtifactsWithWalk(ctx, storage, registry, workspace, report, limits, fs.WalkDir)
+}
+
+func scanVerificationArtifactsWithWalk(ctx context.Context, storage *verificationRoot, registry *config.RegistryConfig, workspace int, report *VerificationReport, limits verificationLimits, walk func(fs.FS, string, fs.WalkDirFunc) error) error {
 	count := 0
-	return fs.WalkDir(verificationFS{root: storage}, ".", func(rel string, entry fs.DirEntry, walkErr error) error {
+	return walk(verificationFS{root: storage}, ".", func(rel string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("scan verification artifacts: %w", err)
 		}
 		if walkErr != nil {
-			if errors.Is(walkErr, errVerificationRedirect) {
-				addVerificationFinding(report, limits, "symlink_refused", "error", rel, "", "Symlinks and reparse points are refused.")
-				return nil
-			}
 			return fmt.Errorf("walk verification artifact: %w", walkErr)
 		}
 		if rel == "." {
@@ -390,10 +383,10 @@ func scanVerificationArtifacts(ctx context.Context, storage *verificationRoot, r
 		}
 		ancestor := verificationRouteAncestor(rel, registry)
 		candidate := db.ClassifyArtifactFile(rel, registry)
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+		if entry.IsDir() || entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 			candidate = db.ClassifyArtifactFile(rel+"/_.md", registry)
 		}
-		if entry.Type()&os.ModeSymlink != 0 && db.ClassifyArtifactFile(rel, registry) {
+		if entry.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 && db.ClassifyArtifactFile(rel, registry) {
 			candidate = true
 		}
 		if !ancestor && !candidate {
@@ -416,13 +409,16 @@ func scanVerificationArtifacts(ctx context.Context, storage *verificationRoot, r
 		if entry.IsDir() || !candidate {
 			return nil
 		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
 		if count >= limits.maxFiles {
 			addVerificationFinding(report, limits, "verification_limit_exceeded", "error", rel, "", "Verification inventory exceeded a safety bound.")
 			report.Truncated = true
 			return filepath.SkipAll
 		}
 		count++
-		if !info.Mode().IsRegular() || info.Size() > limits.maxBytes {
+		if info.Size() > limits.maxBytes {
 			addVerificationFinding(report, limits, "verification_limit_exceeded", "error", rel, "", "Verification input exceeded a safety bound.")
 			report.Truncated = true
 			return nil
@@ -545,30 +541,26 @@ func readVerificationFile(path string, maxBytes int64) (data []byte, retErr erro
 	if err != nil {
 		return nil, fmt.Errorf("relative verification path: %w", err)
 	}
-	pinned, err := openVerificationRoot(root)
+	verification, err := openVerificationRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { retErr = errors.Join(retErr, pinned.Close()) }()
-	return readVerificationFileAt(pinned, rel, maxBytes)
+	return readVerificationFileAt(verification, rel, maxBytes)
 }
 
 func readVerificationFileAt(root *verificationRoot, rel string, maxBytes int64) (data []byte, retErr error) {
-	file, err := openVerificationFile(root, filepath.FromSlash(rel))
-	if err != nil {
-		if errors.Is(err, errVerificationRedirect) {
-			return nil, errVerificationRedirect
-		}
-		return nil, err
-	}
-	defer func() { retErr = errors.Join(retErr, file.Close()) }()
-	info, err := file.Stat()
+	info, err := statVerificationPath(root, rel)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil, nil
 	}
+	file, err := os.Open(verificationPath(root, rel))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { retErr = errors.Join(retErr, file.Close()) }()
 	data, err = io.ReadAll(io.LimitReader(file, maxBytes+1))
 	if err != nil {
 		return nil, err
@@ -581,68 +573,63 @@ func readVerificationFileAt(root *verificationRoot, rel string, maxBytes int64) 
 
 type verificationFS struct{ root *verificationRoot }
 
+func (v verificationFS) Stat(name string) (fs.FileInfo, error) {
+	return statVerificationPath(v.root, name)
+}
+
 func (v verificationFS) Open(name string) (fs.File, error) {
-	if name == "." {
-		return openVerificationDirectory(v.root, ".")
-	}
 	if !fs.ValidPath(name) {
 		return nil, fmt.Errorf("verification path is outside storage: %w", os.ErrInvalid)
 	}
-	return openVerificationFile(v.root, filepath.FromSlash(name))
+	if _, err := statVerificationPath(v.root, name); err != nil {
+		return nil, err
+	}
+	return os.Open(verificationPath(v.root, name))
 }
 
-func (v verificationFS) ReadDir(name string) (entries []fs.DirEntry, retErr error) {
-	file, err := openVerificationDirectory(v.root, filepath.FromSlash(name))
+func (v verificationFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if _, err := statVerificationPath(v.root, name); err != nil {
+		return nil, err
+	}
+	return os.ReadDir(verificationPath(v.root, name))
+}
+
+func statVerificationPath(root *verificationRoot, rel string) (fs.FileInfo, error) {
+	parts, err := verificationPathParts(filepath.FromSlash(rel))
 	if err != nil {
 		return nil, err
 	}
-	defer func() { retErr = errors.Join(retErr, file.Close()) }()
-	names, err := file.Readdirnames(-1)
-	if err != nil {
-		return nil, err
-	}
-	entries = make([]fs.DirEntry, 0, len(names))
-	for _, child := range names {
-		rel := child
-		if name != "." {
-			rel = name + "/" + child
+	path := string(*root)
+	var info fs.FileInfo
+	for _, part := range parts {
+		path = filepath.Join(path, part)
+		info, err = os.Lstat(path)
+		if err != nil {
+			return nil, err
 		}
-		info, statErr := statVerificationPath(v.root, filepath.FromSlash(rel))
-		entry := verificationDirEntry{name: child, info: info, err: statErr}
-		if errors.Is(statErr, errVerificationRedirect) {
-			entry.mode = fs.ModeSymlink
-		} else if info != nil {
-			entry.mode = info.Mode().Type()
+		if verificationRedirected(info) {
+			return nil, errVerificationRedirect
 		}
-		entries = append(entries, entry)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	return entries, nil
-}
-
-type verificationDirEntry struct {
-	name string
-	mode fs.FileMode
-	info fs.FileInfo
-	err  error
-}
-
-func (e verificationDirEntry) Name() string               { return e.name }
-func (e verificationDirEntry) IsDir() bool                { return e.mode.IsDir() }
-func (e verificationDirEntry) Type() fs.FileMode          { return e.mode }
-func (e verificationDirEntry) Info() (fs.FileInfo, error) { return e.info, e.err }
-
-func statVerificationPath(root *verificationRoot, rel string) (info fs.FileInfo, retErr error) {
-	file, err := openVerificationFile(root, filepath.FromSlash(rel))
-	if err != nil {
-		return nil, err
+	if info == nil {
+		info, err = os.Lstat(path)
+		if err == nil && verificationRedirected(info) {
+			for _, candidate := range core.WorkspaceRootCandidates() {
+				if filepath.Base(path) == candidate {
+					return nil, errVerificationRedirect
+				}
+			}
+			return os.Stat(path)
+		}
 	}
-	defer func() { retErr = errors.Join(retErr, file.Close()) }()
-	return file.Stat()
+	return info, err
 }
 
 func verificationPathParts(rel string) ([]string, error) {
-	if rel == "." || !filepath.IsLocal(rel) || filepath.IsAbs(rel) || strings.Contains(rel, ":") {
+	if rel == "." {
+		return nil, nil
+	}
+	if !filepath.IsLocal(rel) || filepath.IsAbs(rel) || strings.Contains(rel, ":") {
 		return nil, fmt.Errorf("verification path is outside storage: %w", os.ErrInvalid)
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
@@ -654,21 +641,49 @@ func verificationPathParts(rel string) ([]string, error) {
 	return parts, nil
 }
 
-func verificationRootComponents(path string) (string, string, []string, error) {
+func verificationPath(root *verificationRoot, rel string) string {
+	return filepath.Join(string(*root), filepath.FromSlash(rel))
+}
+
+func openVerificationRoot(path string) (*verificationRoot, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("resolve verification root: %w", err)
+		return nil, fmt.Errorf("resolve verification root: %w", err)
 	}
-	anchor := filepath.VolumeName(absolute) + string(filepath.Separator)
-	rel, err := filepath.Rel(anchor, absolute)
+	info, err := os.Lstat(absolute)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("relative verification root: %w", err)
+		return nil, err
 	}
-	if rel == "." {
-		return absolute, anchor, nil, nil
+	if verificationRedirected(info) {
+		for _, candidate := range core.WorkspaceRootCandidates() {
+			if filepath.Base(absolute) == candidate {
+				return nil, errVerificationRedirect
+			}
+		}
+		// The workspace may itself be reached via a project alias. Only the
+		// storage root and paths beneath it are subject to redirect refusal.
+		info, err = os.Stat(absolute)
+		if err != nil {
+			return nil, err
+		}
 	}
-	parts, err := verificationPathParts(rel)
-	return absolute, anchor, parts, err
+	if !info.IsDir() {
+		return nil, fmt.Errorf("verification path is not a directory: %w", fs.ErrInvalid)
+	}
+	root := verificationRoot(absolute)
+	return &root, nil
+}
+
+func openVerificationDirectory(root *verificationRoot, rel string) (*verificationRoot, error) {
+	info, err := statVerificationPath(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("verification path is not a directory: %w", fs.ErrInvalid)
+	}
+	directory := verificationRoot(verificationPath(root, rel))
+	return &directory, nil
 }
 
 func addVerificationFinding(report *VerificationReport, limits verificationLimits, code, severity, path, id, detail string) {
