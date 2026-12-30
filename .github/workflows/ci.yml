@@ -275,21 +275,30 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: '3.12'
-      - name: Install autoharness
-        # Pinned deliberately. An unpinned `pip install autoharness` resolves
-        # whatever PyPI publishes as latest on every run, so a later release
-        # could change pipeline-topology gate semantics — or break this job —
-        # with no change to this repository.
-        #
-        # Keep this pin in step with the version merge-installed into this
-        # workspace (see .autoharness/harness-manifest.yaml). The gate invoked
-        # by scripts/ci-topology-check.sh is `autoharness gate pipeline-topology`,
-        # which does not exist before 1.5.0 — pinning below that floor makes this
-        # job exit 2 with "Unknown gate subcommand".
-        run: pip install 'autoharness==1.5.0'
+      - name: Install GSD v1.6.0
+        # Keep the release and SHA-256 pin aligned with the CI topology contract.
+        # The public checksum manifest is checked against the independent pin
+        # before the asset is trusted, made executable, or exposed on PATH.
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_sha='03aa10c9ce893767b0561c3cd7e61bcfbac99c1a57ce789099efc138acc9cdb4'
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output gsd-linux-amd64 \
+            https://github.com/softwaresalt/GSD/releases/download/v1.6.0/gsd-linux-amd64
+          curl --fail --silent --show-error --location --retry 3 \
+            --output SHA256SUMS \
+            https://github.com/softwaresalt/GSD/releases/download/v1.6.0/SHA256SUMS
+          release_sha="$(awk '$2 == "gsd-linux-amd64" { print $1; count++ } END { if (count != 1) exit 1 }' SHA256SUMS)"
+          if [[ "$release_sha" != "$expected_sha" ]]; then
+            echo "::error::GSD release checksum differs from the pinned SHA-256" >&2
+            exit 1
+          fi
+          printf '%s  %s\n' "$expected_sha" gsd-linux-amd64 | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/gsd-bin"
+          mv gsd-linux-amd64 "$RUNNER_TEMP/gsd-bin/gsd"
+          chmod +x "$RUNNER_TEMP/gsd-bin/gsd"
+          echo "$RUNNER_TEMP/gsd-bin" >> "${GITHUB_PATH}"
       - name: Run CI topology-check entrypoint
         run: bash scripts/ci-topology-check.sh

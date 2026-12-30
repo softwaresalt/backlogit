@@ -684,3 +684,83 @@ func TestReleaseWorkflowDropsRaceMatrix(t *testing.T) {
 		assert.Equal(t, "ubuntu-latest", job.RunsOn, "release job %s must not introduce macOS or Windows runners", jobName)
 	}
 }
+
+func TestCITopologyGSDReleasePin(t *testing.T) {
+	ciPath, _, _ := workflowPaths(t)
+	wf := readCIWorkflow(t, ciPath)
+	job, ok := wf.Jobs["topology-check"]
+	require.True(t, ok, "topology-check must remain an always-running job")
+	assert.Empty(t, job.Needs, "topology-check must not depend on the change filter")
+	assert.Equal(t, "${{ vars.PIPELINE_TOPOLOGY_GATE_REQUIRED != 'true' }}", requireYAMLString(t, job.ContinueOnError, "topology advisory switch"))
+	assert.Equal(t, "ubuntu-latest", job.RunsOn)
+
+	install := findStep(t, job, "Install GSD v1.6.0")
+	run := install.Run
+	assert.Contains(t, run, "https://github.com/softwaresalt/GSD/releases/download/v1.6.0/gsd-linux-amd64")
+	assert.Contains(t, run, "https://github.com/softwaresalt/GSD/releases/download/v1.6.0/SHA256SUMS")
+	assert.Contains(t, run, "03aa10c9ce893767b0561c3cd7e61bcfbac99c1a57ce789099efc138acc9cdb4")
+	assert.Contains(t, run, "set -euo pipefail")
+	assert.Contains(t, run, "count != 1")
+	assert.Contains(t, run, `if [[ "$release_sha" != "$expected_sha" ]]; then`)
+	assert.Contains(t, run, "exit 1")
+	assert.Contains(t, run, "sha256sum --check --strict")
+	assert.Contains(t, run, "chmod +x")
+	assert.Contains(t, run, `"${GITHUB_PATH}"`)
+	assert.NotContains(t, run, "pip install")
+	assert.NotContains(t, run, "autoharness")
+	compare := strings.Index(run, `if [[ "$release_sha" != "$expected_sha" ]]; then`)
+	verification := strings.Index(run, "sha256sum --check --strict")
+	chmod := strings.Index(run, "chmod +x")
+	expose := strings.Index(run, `"${GITHUB_PATH}"`)
+	require.NotEqual(t, -1, compare)
+	require.NotEqual(t, -1, verification)
+	require.NotEqual(t, -1, chmod)
+	require.NotEqual(t, -1, expose)
+	assert.Less(t, compare, verification, "check the public manifest against the pin before verifying the binary")
+	assert.Less(t, verification, chmod, "verify before making the binary executable")
+	assert.Less(t, chmod, expose, "make the binary executable before exposing it")
+	for _, step := range job.Steps {
+		assert.NotContains(t, step.Uses, "actions/setup-python", "the topology job does not require Python")
+	}
+	assert.Equal(t, "bash scripts/ci-topology-check.sh", findStep(t, job, "Run CI topology-check entrypoint").Run)
+
+	script := readFileString(t, filepath.Join(findRepoRoot(t), "scripts", "ci-topology-check.sh"))
+	assert.Contains(t, script, "command -v gsd")
+	assert.Contains(t, script, "gsd gate pipeline-topology --mode ci --phase ambient --json")
+	assert.NotContains(t, script, "autoharness gate pipeline-topology")
+	assert.NotContains(t, script, "autoharness.gates")
+	assert.Contains(t, script, "exit \"$exit_code\"", "the wrapper must propagate the raw gate status")
+}
+
+func TestCITopologyManagedChecksums(t *testing.T) {
+	root := findRepoRoot(t)
+	raw := readFileString(t, filepath.Join(root, ".gsd", "harness-manifest.yaml"))
+	var manifest struct {
+		Artifacts []struct {
+			Path     string `yaml:"path"`
+			Checksum string `yaml:"checksum"`
+			Note     string `yaml:"note"`
+		} `yaml:"artifacts"`
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(raw), &manifest))
+	byPath := make(map[string]int)
+	for i, entry := range manifest.Artifacts {
+		_, duplicate := byPath[entry.Path]
+		assert.False(t, duplicate, "manifest must not duplicate %s", entry.Path)
+		byPath[entry.Path] = i
+	}
+	for _, path := range []string{
+		".github/workflows/ci.yml",
+		"scripts/ci-topology-check.sh",
+		"tests/integration/ci_compliance_test.go",
+		"docs/pipeline-topology-gate-ci-rollout.md",
+	} {
+		t.Run(path, func(t *testing.T) {
+			index, ok := byPath[path]
+			require.True(t, ok, "changed CI topology surface must be recorded in the manifest")
+			entry := manifest.Artifacts[index]
+			assert.Equal(t, lfSHA256Hex(readFileString(t, filepath.Join(root, filepath.FromSlash(path)))), entry.Checksum)
+			assert.Contains(t, entry.Note, "225-S")
+		})
+	}
+}
