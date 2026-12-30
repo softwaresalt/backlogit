@@ -253,6 +253,141 @@ func TestR2MergeSyncEarlierDuplicateChangePreservesUnchangedWinner(t *testing.T)
 	}
 }
 
+func TestR2MergeSyncInPlaceInvalidationRefreshesEarlierDuplicate(t *testing.T) {
+	for _, earlierChange := range []string{"unchanged", "unchanged metadata", "edited", "added"} {
+		t.Run(earlierChange, func(t *testing.T) {
+			root := t.TempDir()
+			database := setupTestDB(t)
+			ctx := context.Background()
+			const id = "001-F"
+			const earlier = "queue/a.md"
+			const winner = "queue/z.md"
+			for _, name := range []string{"one", "two", "three", "four", "five"} {
+				require.NoError(t, os.WriteFile(filepath.Join(root, name+".txt"), []byte(name), 0o600))
+			}
+			if earlierChange != "added" {
+				writeR2DuplicateArtifact(t, root, earlier, id, "Earlier", "002-F")
+			}
+			writeR2DuplicateArtifact(t, root, winner, id, "Winner", "003-F")
+			_, manifest, err := db.RehydrateWithManifest(ctx, root, database)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, "Winner", "")
+
+			if earlierChange == "edited" || earlierChange == "added" {
+				writeR2DuplicateArtifact(t, root, earlier, id, "Earlier changed", "002-F")
+				if earlierChange == "edited" {
+					stamp := manifest[earlier].ModTime.Add(time.Second)
+					target := filepath.Join(root, filepath.FromSlash(earlier))
+					require.NoError(t, os.Chtimes(target, stamp, stamp))
+				}
+			}
+			// Keep the ID extractable while invalidating the typed artifact.
+			invalid := "---\nid: " + id + "\nstatus: queued\nartifact_type: feature\n---\n"
+			stamp := manifest[winner].ModTime.Add(time.Second)
+			if earlierChange == "unchanged metadata" {
+				invalid = "---\nid: " + id + "\ntitle: 123456\nstatus: queued\nartifact_type: feature\ndependencies:\n  - id: 003-F\n    type: blocks\nlinks:\n  - target_id: 003-F\n    link_type: related_to\n---\n"
+				stamp = manifest[winner].ModTime
+			}
+			target := filepath.Join(root, filepath.FromSlash(winner))
+			require.NoError(t, os.WriteFile(target, []byte(invalid), 0o600))
+			require.NoError(t, os.Chtimes(target, stamp, stamp))
+			current, err := db.BuildManifest(root)
+			require.NoError(t, err)
+			require.Equal(t, id, current[winner].ItemID)
+			diff := db.ComputeDiff(manifest, current)
+			require.False(t, diffContainsR2Path(diff.Deleted, winner))
+			if earlierChange == "unchanged metadata" {
+				require.Equal(t, manifest[winner], current[winner])
+				assert.Empty(t, diff.Changed)
+			} else {
+				require.True(t, diffContainsR2Path(diff.Changed, winner))
+			}
+
+			preview, _, err := db.MergeSync(ctx, root, database, manifest, true)
+			require.NoError(t, err)
+			assert.False(t, preview.FallbackUsed)
+			assert.Equal(t, []string{winner}, preview.Skipped)
+			requireR2DuplicateWinner(t, database, id, "Winner", "")
+			result, next, err := db.MergeSync(ctx, root, database, manifest, false)
+			require.NoError(t, err)
+			assert.False(t, result.FallbackUsed)
+			assert.Equal(t, []string{winner}, result.Skipped)
+			assert.Empty(t, result.Deleted)
+			expected := "Earlier"
+			if earlierChange == "edited" || earlierChange == "added" {
+				expected = "Earlier changed"
+			}
+			requireR2DuplicateWinner(t, database, id, expected, "002-F")
+			_, _, err = db.MergeSync(ctx, root, database, next, false)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, expected, "002-F")
+			_, _, err = db.RehydrateWithManifest(ctx, root, database)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, expected, "")
+		})
+	}
+}
+
+func TestR2MergeSyncRemovedWinnerCannotBeOverwrittenByEarlierUpsert(t *testing.T) {
+	for _, operation := range []string{"deleted", "relocated"} {
+		t.Run(operation, func(t *testing.T) {
+			root := t.TempDir()
+			database := setupTestDB(t)
+			ctx := context.Background()
+			const id = "001-F"
+			const earlier = "queue/a.md"
+			const survivor = "queue/m.md"
+			const winner = "queue/z.md"
+			const relocated = "archive/z.md"
+			for _, name := range []string{"one", "two", "three", "four", "five"} {
+				require.NoError(t, os.WriteFile(filepath.Join(root, name+".txt"), []byte(name), 0o600))
+			}
+			writeR2DuplicateArtifact(t, root, earlier, id, "Earlier", "002-F")
+			writeR2DuplicateArtifact(t, root, survivor, id, "Survivor", "003-F")
+			writeR2DuplicateArtifact(t, root, winner, id, "Winner", "004-F")
+			_, manifest, err := db.RehydrateWithManifest(ctx, root, database)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, "Winner", "")
+			writeR2DuplicateArtifact(t, root, earlier, id, "Earlier changed", "002-F")
+			stamp := manifest[earlier].ModTime.Add(time.Second)
+			target := filepath.Join(root, filepath.FromSlash(earlier))
+			require.NoError(t, os.Chtimes(target, stamp, stamp))
+			if operation == "deleted" {
+				require.NoError(t, os.Remove(filepath.Join(root, filepath.FromSlash(winner))))
+			} else {
+				target = filepath.Join(root, filepath.FromSlash(relocated))
+				require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+				require.NoError(t, os.Rename(filepath.Join(root, filepath.FromSlash(winner)), target))
+			}
+			current, err := db.BuildManifest(root)
+			require.NoError(t, err)
+			diff := db.ComputeDiff(manifest, current)
+			require.True(t, diffContainsR2Path(diff.Changed, earlier))
+			if operation == "deleted" {
+				require.True(t, diffContainsR2Path(diff.Deleted, winner))
+			} else {
+				require.Len(t, diff.Relocated, 1)
+			}
+			result, _, err := db.MergeSync(ctx, root, database, manifest, false)
+			require.NoError(t, err)
+			assert.False(t, result.FallbackUsed)
+			requireR2DuplicateWinner(t, database, id, "Survivor", "003-F")
+			_, _, err = db.RehydrateWithManifest(ctx, root, database)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, "Survivor", "")
+		})
+	}
+}
+
+func diffContainsR2Path(entries []db.FileEntry, path string) bool {
+	for _, entry := range entries {
+		if entry.RelPath == path {
+			return true
+		}
+	}
+	return false
+}
+
 func writeR2DuplicateArtifact(t *testing.T, root, path, id, title, target string) {
 	t.Helper()
 	absPath := filepath.Join(root, filepath.FromSlash(path))

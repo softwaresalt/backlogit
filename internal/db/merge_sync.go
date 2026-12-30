@@ -374,35 +374,37 @@ func survivingArtifactSources(diff DiffResult, manifest, current map[string]File
 		skippedPaths[path] = true
 	}
 	affected := make(map[string]bool)
-	addCurrent := func(entry FileEntry) {
-		if entry.Kind == FileKindArtifact && entry.ItemID != "" && !skippedPaths[entry.RelPath] {
+	add := func(entry FileEntry) {
+		if entry.Kind == FileKindArtifact && entry.ItemID != "" {
 			affected[entry.ItemID] = true
 		}
 	}
 	for _, entry := range diff.Added {
-		addCurrent(entry)
+		add(entry)
 	}
 	for _, old := range diff.Deleted {
-		if old.Kind == FileKindArtifact && old.ItemID != "" {
-			affected[old.ItemID] = true
-		}
+		add(old)
 	}
 	for _, relocation := range diff.Relocated {
 		if relocation.ItemID != "" {
 			affected[relocation.ItemID] = true
 		}
+		add(manifest[relocation.OldPath])
+		add(relocation.Entry)
 	}
 	for _, entry := range diff.Changed {
-		addCurrent(entry)
-		old, ok := manifest[entry.RelPath]
-		if ok && old.Kind == FileKindArtifact && old.ItemID != "" &&
-			(entry.Kind != FileKindArtifact || entry.ItemID != old.ItemID) {
-			affected[old.ItemID] = true
-		}
+		add(entry)
+		// An in-place invalidation can retain its ID in the manifest while
+		// failing artifact validation; it still affects the prior winner.
+		add(manifest[entry.RelPath])
+	}
+	for _, path := range skipped {
+		add(manifest[path])
+		add(current[path])
 	}
 	winners := make(map[string]FileEntry)
 	for _, entry := range current {
-		if !affected[entry.ItemID] || entry.Kind != FileKindArtifact || skippedPaths[entry.RelPath] {
+		if !affected[entry.ItemID] || entry.Kind != FileKindArtifact || entry.ItemID == "" || skippedPaths[entry.RelPath] {
 			continue
 		}
 		if winner, ok := winners[entry.ItemID]; !ok || artifactPathWalkLess(winner.RelPath, entry.RelPath) {
