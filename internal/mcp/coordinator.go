@@ -117,7 +117,7 @@ func ClassifyToolOperation(toolName string, args map[string]any) OperationKind {
 		"backlogit_docs_lint", "backlogit_get_metadata_catalog", "backlogit_get_version",
 		"backlogit_list_templates", "backlogit_get_wit_metadata", "backlogit_list_types",
 		"backlogit_poll_hook_events", "backlogit_custody_preview", "backlogit_custody_verify",
-		"backlogit_schema_show":
+		"backlogit_schema_show", "backlogit_schema_verify":
 		return OpReadOnly
 	case "backlogit_doctor", "backlogit_docs_migrate":
 		flag := "fix_orphans"

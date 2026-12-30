@@ -657,6 +657,12 @@ operations:
     params:
       format: "format"
 
+  schema_verify:
+    mcp_tool: "backlogit_schema_verify"
+    cli_command: "backlogit schema verify --format {{format}}"
+    params:
+      format: "format"
+
   export_command_map:
     mcp_tool: "backlogit_export_command_map"
     cli_command: "backlogit metadata export-command-map {{path}} --format {{format}}"

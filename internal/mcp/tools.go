@@ -680,6 +680,12 @@ func (s *Server) RegisterTools() {
 		),
 		s.handleSchemaShow,
 	)
+	s.addTool(
+		mcplib.NewTool("backlogit_schema_verify",
+			mcplib.WithDescription("Verify workspace and artifact schema contracts without opening SQLite or writing files; returns findings as a normal result even when errors are found."),
+		),
+		s.handleSchemaVerify,
+	)
 	s.registerHookTools()
 	s.registerDocsTools()
 	s.registerReconcileTools()
@@ -691,6 +697,14 @@ func (s *Server) handleSchemaShow(_ context.Context, _ mcplib.CallToolRequest) (
 		return InternalError(fmt.Sprintf("show schema contract: %v", err)), nil
 	}
 	return toolResultJSON(contract)
+}
+
+func (s *Server) handleSchemaVerify(ctx context.Context, _ mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+	report, err := schemacontract.Verify(ctx, s.RootPath)
+	if err != nil {
+		return InternalError(fmt.Sprintf("verify schema contract: %v", err)), nil
+	}
+	return toolResultJSON(report)
 }
 
 func (s *Server) handleListItems(ctx context.Context, request mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
