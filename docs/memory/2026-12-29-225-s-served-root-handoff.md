@@ -141,6 +141,19 @@ the immediate pre-claim gate and claim complete.
   format, pinned lint, docline and repository-wide markdown lint passed;
   review `READY`, `0/0/0/0`; done and commit associated. Final-wave
   unfiltered serialized suite is running.
+* Final-wave full suite passed (exit 0). A branch-wide report-only review
+  then found B02 incremental sync gaps. Three same-contract B02 review-fix
+  commits landed: `0608228d908de26b8b7578592505089bcdd68ead`,
+  `2f41acb5a7ae9d4dd6f85cf0b16f3aaabd20bb3b`, and
+  `b318910bf5869812ca00fcd0ff1f30a552388c30`. The third re-review still
+  reports one P2: a physically removed old route replaced by a malformed
+  same-ID artifact is promoted to `Relocated` and its stale SQLite row
+  remains. The B02 review-fix cycle limit (3) was reached; Ship stopped
+  before PR creation. Latest scoped B02 tests, repo vet, format, pinned
+  lint and full local build passed; latest unfiltered full suite was not
+  confirmed. Follow-up stash `DA11CD1A` records the same-contract
+  continuation and the operator decision needed for a fourth cycle.
+  No PR exists, no CI or Copilot gate ran, and no merge or release occurred.
 * Final-wave full suite passed (exit 0). All 10 frozen task members are
   now `done`; no open red deliverables remain. The feature remains `active`
   until governed post-merge shipment closure. No shipment PR is merged.
