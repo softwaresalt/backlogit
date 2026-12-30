@@ -173,6 +173,22 @@ func TestU224A08_SchemaVerifyOperationalFailureIsMCPError(t *testing.T) {
 	}
 }
 
+func TestU224A08_SchemaVerifyAmbiguousConfiglessStorage(t *testing.T) {
+	root := t.TempDir()
+	for _, candidate := range []string{".backlog", ".backlogit"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, candidate), 0o755))
+	}
+	server := b08Server(t, root)
+	result, err := server.InvokeTool(t.Context(), "backlogit_schema_verify", mcplib.CallToolRequest{})
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.True(t, result.IsError)
+	body := b08ResultText(t, result)
+	assert.Contains(t, body, "BACKLOGIT_WORKSPACE_DIR")
+	assert.NotContains(t, body, "findings")
+	assert.Nil(t, server.Workspace)
+}
+
 func b08Server(t *testing.T, root string) *mcp.Server {
 	t.Helper()
 	server := mcp.NewServerForRoot(root)

@@ -17,6 +17,8 @@ Verify workspace and artifact schema contracts
 Read the workspace and artifact schema contracts without opening SQLite or
 writing files. Warnings do not fail verification. Exit 0 means no error
 findings, 1 means error findings, and 2 means verification could not run.
+If both .backlog and .backlogit exist without configuration, set
+BACKLOGIT_WORKSPACE_DIR to select a storage root.
 With --jsonrpc, findings are returned as a result; operational failures are errors.
 
 ```text

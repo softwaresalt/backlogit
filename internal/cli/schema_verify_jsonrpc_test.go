@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -101,6 +102,25 @@ func TestSchemaVerifyJSONRPCOperationalFailures(t *testing.T) {
 				assert.Contains(t, errorPayload["message"], tc.message)
 			})
 		}
+	}
+}
+
+func TestSchemaVerifyAmbiguousConfiglessStorage(t *testing.T) {
+	root := t.TempDir()
+	for _, candidate := range []string{".backlog", ".backlogit"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, candidate), 0o755))
+	}
+	for _, surface := range []string{"root", "execute"} {
+		t.Run(surface, func(t *testing.T) {
+			stdout, stderr, err := schemaVerifyJSONRPC(t, surface, root, "json")
+			require.Equal(t, 2, ExitCodeFor(err))
+			assert.Empty(t, stderr)
+			envelope := decodeEnvelope(t, stdout)
+			errorPayload, ok := envelope["error"].(map[string]any)
+			require.True(t, ok)
+			assert.Contains(t, errorPayload["message"], "BACKLOGIT_WORKSPACE_DIR")
+			assert.Contains(t, errorPayload["message"], "ambiguous workspace root")
+		})
 	}
 }
 

@@ -2,6 +2,8 @@ package schemacontract
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	blerrors "github.com/softwaresalt/backlogit/internal/errors"
 )
 
 func TestB05VerificationReadOnlyAndFindings(t *testing.T) {
@@ -329,5 +333,135 @@ func TestR2ShowReadsRequirementWithoutConfig(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "99", contract.Contracts["artifact-schema"].Workspace)
 		})
+	}
+}
+
+func TestB05VerificationStorageAmbiguityWithoutConfig(t *testing.T) {
+	root := t.TempDir()
+	for _, candidate := range []string{".backlog", ".backlogit"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, candidate), 0o755))
+	}
+	report, err := Verify(context.Background(), root)
+	require.ErrorIs(t, err, blerrors.ErrAmbiguousWorkspaceRoot)
+	assert.ErrorContains(t, err, "BACKLOGIT_WORKSPACE_DIR")
+	assert.Equal(t, 0, report.Total)
+	_, err = BuildContract(root)
+	require.ErrorIs(t, err, blerrors.ErrAmbiguousWorkspaceRoot)
+
+	t.Setenv("BACKLOGIT_WORKSPACE_DIR", ".backlog")
+	report, err = Verify(context.Background(), root)
+	require.NoError(t, err)
+	assert.True(t, report.OK)
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".backlog", "artifact-schema.yaml"), []byte("contract_format: \"1\"\nartifact_schema: 99\n"), 0o600))
+	report, err = Verify(context.Background(), root)
+	require.NoError(t, err)
+	assert.Equal(t, "99", report.Workspace)
+	assert.False(t, report.OK)
+}
+
+func TestB05VerificationConfiguredStorageWinsOverConfiglessSibling(t *testing.T) {
+	root := t.TempDir()
+	for _, candidate := range []string{".backlog", ".backlogit"} {
+		require.NoError(t, os.Mkdir(filepath.Join(root, candidate), 0o755))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".backlogit", "config.yaml"), []byte("bug_level: 3-schema2\n"), 0o600))
+	report, err := Verify(context.Background(), root)
+	require.NoError(t, err)
+	assert.False(t, report.OK)
+	assert.Equal(t, "2", report.Workspace)
+	require.NotEmpty(t, report.Findings)
+	assert.Equal(t, "workspace_schema_unsupported", report.Findings[0].Code)
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".backlog", "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+	_, err = Verify(context.Background(), root)
+	require.ErrorIs(t, err, blerrors.ErrAmbiguousWorkspaceRoot)
+}
+
+func TestB05VerificationRootAncestorRedirect(t *testing.T) {
+	for _, kind := range []string{"workspace", "storage", "file"} {
+		t.Run(kind, func(t *testing.T) {
+			base := t.TempDir()
+			real := filepath.Join(base, "real")
+			storage := filepath.Join(real, ".backlogit")
+			require.NoError(t, os.MkdirAll(filepath.Join(storage, "queue"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(storage, "queue", "private.md"), []byte("private"), 0o600))
+			link := filepath.Join(base, "redirect")
+			verificationTestDirectoryLink(t, real, link)
+			switch kind {
+			case "workspace":
+				report, err := Verify(context.Background(), link)
+				require.NoError(t, err)
+				assert.False(t, report.OK)
+				require.NotEmpty(t, report.Findings)
+				assert.Equal(t, "symlink_refused", report.Findings[0].Code)
+			case "storage":
+				report, err := Verify(context.Background(), filepath.Join(link, ".backlogit"))
+				require.NoError(t, err)
+				assert.False(t, report.OK)
+				require.NotEmpty(t, report.Findings)
+				assert.Equal(t, "symlink_refused", report.Findings[0].Code)
+			case "file":
+				_, err := readVerificationFile(filepath.Join(link, ".backlogit", "queue", "private.md"), 100)
+				assert.ErrorIs(t, err, errVerificationRedirect)
+			}
+		})
+	}
+}
+
+func TestB05VerificationWorkspaceMustBeDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(path, []byte("file"), 0o600))
+	_, err := Verify(context.Background(), path)
+	require.ErrorIs(t, err, fs.ErrInvalid)
+	assert.NotErrorIs(t, err, errVerificationRedirect)
+}
+
+func TestB05VerificationPinnedStorageSurvivesAncestorSwap(t *testing.T) {
+	base := t.TempDir()
+	trusted := filepath.Join(base, "trusted")
+	storage := filepath.Join(trusted, ".backlogit")
+	require.NoError(t, os.MkdirAll(filepath.Join(storage, "queue"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "queue", "data.md"), []byte("trusted"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "config.yaml"), []byte("bug_level: 3\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(storage, "queue", "artifact.md"), []byte("---\nid: trusted\ntitle: Test\nstatus: queued\nartifact_type: task\nartifact_schema: 99\n---\n"), 0o600))
+	other := filepath.Join(base, "other")
+	require.NoError(t, os.MkdirAll(filepath.Join(other, ".backlogit", "queue"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(other, ".backlogit", "queue", "data.md"), []byte("redirected"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(other, ".backlogit", "queue", "artifact.md"), []byte("---\nid: redirected\ntitle: Test\nstatus: queued\nartifact_type: task\nartifact_schema: 1\n---\n"), 0o600))
+	root, err := openVerificationRoot(storage)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, root.Close()) }()
+	moved := filepath.Join(base, "moved")
+	if err := os.Rename(trusted, moved); err != nil {
+		t.Skipf("cannot rename ancestor while pinned: %v", err)
+	}
+	verificationTestDirectoryLink(t, other, trusted)
+	data, err := readVerificationFileAt(root, "queue/data.md", 100)
+	require.NoError(t, err)
+	assert.Equal(t, "trusted", string(data))
+	report := VerificationReport{OK: true}
+	workspace, err := verifyWorkspaceRequirement(root, &report, defaultVerificationLimits())
+	require.NoError(t, err)
+	require.NoError(t, scanVerificationArtifacts(context.Background(), root, nil, workspace, &report, defaultVerificationLimits()))
+	assert.Equal(t, 2, report.Total)
+	require.Len(t, report.Findings, 2)
+	assert.Equal(t, "trusted", report.Findings[0].ID)
+	assert.Equal(t, "artifact_schema_newer_than_workspace", report.Findings[0].Code)
+	assert.Equal(t, "trusted", report.Findings[1].ID)
+	assert.Equal(t, "artifact_schema_unsupported", report.Findings[1].Code)
+	_, err = openVerificationRoot(storage)
+	assert.True(t, errors.Is(err, errVerificationRedirect), "new root must reject ancestor redirect: %v", err)
+}
+
+func verificationTestDirectoryLink(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if err := exec.Command("cmd", "/c", "mklink", "/J", link, target).Run(); err != nil {
+			t.Skipf("junctions unavailable: %v", err)
+		}
+		return
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
 	}
 }
