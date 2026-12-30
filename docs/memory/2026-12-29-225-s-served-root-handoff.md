@@ -154,6 +154,35 @@ the immediate pre-claim gate and claim complete.
   confirmed. Follow-up stash `DA11CD1A` records the same-contract
   continuation and the operator decision needed for a fourth cycle.
   No PR exists, no CI or Copilot gate ran, and no merge or release occurred.
+
+## Operator disposition and resumed verification
+
+* The operator selected option 1 at `2026-12-30 UTC`: "1, but the risk
+  assumes that there is no hash signature that accompanies the artifact ID
+  and artifact filename. It seems that a filename and hash would naturally
+  accompany an artifact ID to ensure veracity of source."
+* The accepted option was: "Accept the risk and open the PR. Ship notes the
+  risk in the PR, and stash DA11CD1A keeps the fix for later."
+* The remaining B02 P2 is explicitly accepted as documented residual risk;
+  no fourth fix cycle is authorized or performed.
+* New capture-only hash proposal: `A7032104` (`DEFERRED SCOPE EXPANSION`).
+  It records a content hash and path beside each artifact ID. It would
+  detect size/mtime-preserving edits and let the index be checked against
+  source bytes; it does not prove authorship or itself fix the P2 because
+  legitimate relocations often change content. `DA11CD1A` was not edited.
+* The Orchestrator's origin/main reading was verified independently against
+  `c15ae53e8c6a9d7012eb454093659c950c130ca5`: ID-based relocation promotion
+  and skip-on-parse-error behavior predate this shipment (code reading, not
+  reproduction). On this branch malformed replacements are reported in
+  `skipped[]`; full `backlogit sync` removes the stale row. The manifest
+  holds path, size, mtime and ID; the items table has no path or hash.
+* Manual stdio runtime: `PASS`. The local binary under `logs/225-s-runtime/`
+  negotiated MCP `2024-11-05`, listed 75 tools, and returned `schema_show`
+  reads/writes/workspace `1`; `schema_verify` returned `ok:true` on clean
+  scratch and `ok:false` with `artifact_schema_invalid` on malformed input.
+  Evidence: `logs/225-s-runtime/evidence.json`.
+* The latest B02 commit `b318910bf5869812ca00fcd0ff1f30a552388c30` was
+  associated with task `224.002-T` before staging shipment evidence.
 * Final-wave full suite passed (exit 0). All 10 frozen task members are
   now `done`; no open red deliverables remain. The feature remains `active`
   until governed post-merge shipment closure. No shipment PR is merged.
