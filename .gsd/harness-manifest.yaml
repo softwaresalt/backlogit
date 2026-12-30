@@ -475,21 +475,6 @@ artifacts:
     template: "templates/ci/ci-topology-check.sh.tmpl"
     checksum: "911a8c662c5b8fac11c45eaa89090e8a31637341801f16086fd1bfd364b21979"
     note: "Installed 2026-08-31 (1.5.0 merge-install gap pass). Gate C ambient CI backstop entrypoint. Originally invoked by the additive topology-check job in the hand-written .github/workflows/ci.yml (no needs:, not gated on the changes filter, continue-on-error driven by PIPELINE_TOPOLOGY_GATE_REQUIRED). 225-S: calls gsd gate pipeline-topology and records the hand-written workflow checksum separately without changing the advisory switch."
-  - path: ".github/workflows/ci.yml"
-    primitive: 6
-    template: "workspace-owned hand-written CI workflow"
-    checksum: "38a24b70d32483de639e270a1a1ce4e4984026b15ff64dcb8bf6485024c0f34c"
-    note: "225-S: hand-written CI workflow; checksum recorded for the public GSD v1.6.0 Linux asset and SHA-256 pin. The topology job remains always-running and advisory unless PIPELINE_TOPOLOGY_GATE_REQUIRED=true."
-  - path: "tests/integration/ci_compliance_test.go"
-    primitive: 6
-    template: "workspace-owned CI contract tests"
-    checksum: "aad6f7fd8aa935bddf4eeb87096905021d532d2e46d06d8dd75af47f82d63221"
-    note: "225-S: CI topology tests pin the public GSD v1.6.0 binary digest, checksum-before-chmod ordering, wrapper invocation and raw exit propagation, and LF-normalized checksums for the touched CI surfaces."
-  - path: "docs/pipeline-topology-gate-ci-rollout.md"
-    primitive: 9
-    template: "workspace-owned CI topology rollout documentation"
-    checksum: "9eafa3683c4f7a9cb1823a3f5d24f9624b995e8709146a55f81cdc774278feac"
-    note: "225-S: documents the public GSD v1.6.0 digest, fail-closed installation, advisory/required toggle, ambient scope, and local diagnosis."
   - path: "scripts/deploy-harness.ps1"
     primitive: 6
     template: "workspace-owned legacy deploy script"

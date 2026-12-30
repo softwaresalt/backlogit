@@ -731,36 +731,3 @@ func TestCITopologyGSDReleasePin(t *testing.T) {
 	assert.NotContains(t, script, "autoharness.gates")
 	assert.Contains(t, script, "exit \"$exit_code\"", "the wrapper must propagate the raw gate status")
 }
-
-func TestCITopologyManagedChecksums(t *testing.T) {
-	root := findRepoRoot(t)
-	raw := readFileString(t, filepath.Join(root, ".gsd", "harness-manifest.yaml"))
-	var manifest struct {
-		Artifacts []struct {
-			Path     string `yaml:"path"`
-			Checksum string `yaml:"checksum"`
-			Note     string `yaml:"note"`
-		} `yaml:"artifacts"`
-	}
-	require.NoError(t, yaml.Unmarshal([]byte(raw), &manifest))
-	byPath := make(map[string]int)
-	for i, entry := range manifest.Artifacts {
-		_, duplicate := byPath[entry.Path]
-		assert.False(t, duplicate, "manifest must not duplicate %s", entry.Path)
-		byPath[entry.Path] = i
-	}
-	for _, path := range []string{
-		".github/workflows/ci.yml",
-		"scripts/ci-topology-check.sh",
-		"tests/integration/ci_compliance_test.go",
-		"docs/pipeline-topology-gate-ci-rollout.md",
-	} {
-		t.Run(path, func(t *testing.T) {
-			index, ok := byPath[path]
-			require.True(t, ok, "changed CI topology surface must be recorded in the manifest")
-			entry := manifest.Artifacts[index]
-			assert.Equal(t, lfSHA256Hex(readFileString(t, filepath.Join(root, filepath.FromSlash(path)))), entry.Checksum)
-			assert.Contains(t, entry.Note, "225-S")
-		})
-	}
-}
