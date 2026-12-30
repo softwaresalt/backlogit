@@ -586,7 +586,7 @@ artifacts:
   - path: "internal/db/artifact_schema_b02_harness_test.go"
     primitive: 1
     template: "workspace-owned harness scaffold"
-    checksum: "ad6f206fc871f35f8ae91f02ce81eecada0a68493b968e51e4e57aa3643dd2e7"
+    checksum: "43e6afb2c333e7767d61b03f3278bc4dc1f45338000ff8b0783fbe73f1a6f33a"
     note: "225-S / 224-F / 224.002-T (B02). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A02_' ./internal/cli ./internal/mcp ./internal/db (exit 1; merge sync omits skipped and skipped_count in both empty and invalid fixture cases, including dry_run=true and false). No production stub."
   - path: "internal/mcp/artifact_schema_b02_harness_test.go"
     primitive: 1
@@ -596,7 +596,7 @@ artifacts:
   - path: "internal/mcp/artifact_schema_b04_harness_test.go"
     primitive: 1
     template: "workspace-owned harness scaffold"
-    checksum: "654903c2949aecad7c338a9f0a4d4281894d9b28db61ae42f263dbe09a618154"
+    checksum: "2f3ffc0d096e6c198335c472d821f1da080caa21124ec7cf8eaf90da0140657a"
     note: "225-S / 224-F / 224.004-T (B04). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A04_' ./internal/mcp (exit 1; 3 top-level tests fail: registration/read-only admission, legacy and newer CLI/MCP parity, and absent schema_show registry row). Registry was not edited in the harness; its checksum is unchanged."
   - path: "internal/schemacontract/artifact_schema_b05_harness_test.go"
     primitive: 1
@@ -616,7 +616,7 @@ artifacts:
   - path: "internal/mcp/artifact_schema_b08_harness_test.go"
     primitive: 1
     template: "workspace-owned harness scaffold"
-    checksum: "08ff2fd31da30ada09cd0df4c9f098e571fa8ab76f3d7b4546c275525aa25503"
+    checksum: "3a3a2b6090f89b398a2c1ced9075a2176b24883fd863496acbc735db96bda3d3"
     note: "225-S / 224-F / 224.008-T (B08). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A08_' ./internal/mcp -v (exit 1; 3 top-level tests and 6 subtests failed, not vacuous: tool unregistered, admission mutating instead of read_only, registry row absent; clean, warning, error-finding, newer-workspace, and operational failure scenarios reached the missing registration). No production stub or implementation."
   - path: "internal/schemacontract/artifact_schema_b10_harness_test.go"
     primitive: 1
