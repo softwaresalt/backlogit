@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,4 +57,108 @@ func TestU224A02_MergeSyncReturnsSkippedPaths(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestU224A02_RoutedManifestIncrementalSync(t *testing.T) {
+	root := t.TempDir()
+	database := setupB01Database(t)
+	write := func(path, data string) {
+		t.Helper()
+		target := filepath.Join(root, filepath.FromSlash(path))
+		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+		require.NoError(t, os.WriteFile(target, []byte(data), 0o600))
+	}
+	artifact := func(id, title string) string {
+		return "---\nid: " + id + "\ntitle: " + title + "\nstatus: active\nartifact_type: task\n---\nbody\n"
+	}
+	const routed = "routed/nested/invalid.md"
+	const ignored = "routed/templates/ignored.md"
+	write("registry.yaml", "directories:\n  - path: routed\n    condition:\n      status: [active]\n")
+	write("queue/stable.md", artifact("224.001-T", "stable"))
+	write(routed, "---\nid: [\n---\n")
+	write(ignored, "---\nid: [\n---\n")
+	write("reports/ignored.md", "---\nid: [\n---\n")
+	write("done/unrouted.md", "---\nid: [\n---\n")
+	write("stash.jsonl", "")
+	write("logs/224.001-T.jsonl", "")
+	write("artifact-schema.yaml", "")
+
+	count, skipped, err := RehydrateWithSkipped(t.Context(), root, database)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	require.Equal(t, []string{routed}, skipped)
+	manifest, err := BuildManifest(root)
+	require.NoError(t, err)
+	require.Contains(t, manifest, routed)
+	assert.Equal(t, FileKindArtifact, manifest[routed].Kind)
+	assert.Empty(t, manifest[routed].ItemID)
+	assert.Equal(t, FileKindOther, manifest[ignored].Kind)
+	assert.Equal(t, FileKindOther, manifest["reports/ignored.md"].Kind)
+	assert.Equal(t, FileKindOther, manifest["done/unrouted.md"].Kind)
+	assert.Equal(t, FileKindStash, manifest["stash.jsonl"].Kind)
+	assert.Equal(t, FileKindLog, manifest["logs/224.001-T.jsonl"].Kind)
+	assert.Equal(t, FileKindConfig, manifest["registry.yaml"].Kind)
+	assert.Equal(t, FileKindConfig, manifest["artifact-schema.yaml"].Kind)
+
+	checkSkipped := func(result MergeSyncResult) {
+		t.Helper()
+		paths, err := SkippedArtifactPaths(root)
+		require.NoError(t, err)
+		assert.Equal(t, paths, result.Skipped)
+		assert.Equal(t, len(paths), result.SkippedCount)
+	}
+	sync := func(dryRun bool) (MergeSyncResult, map[string]FileEntry) {
+		t.Helper()
+		result, next, err := MergeSync(t.Context(), root, database, manifest, dryRun)
+		require.NoError(t, err)
+		require.False(t, result.FallbackUsed, "changes must stay incremental")
+		checkSkipped(result)
+		if !dryRun {
+			manifest = next
+		}
+		return result, next
+	}
+	preview, _ := sync(true)
+	assert.Empty(t, preview.Changed)
+	assert.Equal(t, []string{routed}, preview.Skipped)
+	_, err = GetItem(t.Context(), database, "224.002-T")
+	require.Error(t, err)
+
+	write(routed, artifact("224.002-T", "repaired"))
+	preview, _ = sync(true)
+	assert.Equal(t, []SyncEntry{{ID: "224.002-T", Path: routed}}, preview.Changed)
+	_, err = GetItem(t.Context(), database, "224.002-T")
+	require.Error(t, err, "dry run must not index the repaired file")
+	result, _ := sync(false)
+	assert.Equal(t, []SyncEntry{{ID: "224.002-T", Path: routed}}, result.Changed)
+	assert.Empty(t, result.Skipped)
+	item, err := GetItem(t.Context(), database, "224.002-T")
+	require.NoError(t, err)
+	assert.Equal(t, "repaired", item.Title)
+
+	updatedAt := time.Now().Add(time.Second)
+	write(routed, artifact("224.002-T", "modified"))
+	require.NoError(t, os.Chtimes(filepath.Join(root, filepath.FromSlash(routed)), updatedAt, updatedAt))
+	result, _ = sync(false)
+	assert.Equal(t, []SyncEntry{{ID: "224.002-T", Path: routed}}, result.Changed)
+	item, err = GetItem(t.Context(), database, "224.002-T")
+	require.NoError(t, err)
+	assert.Equal(t, "modified", item.Title)
+
+	require.NoError(t, os.Remove(filepath.Join(root, filepath.FromSlash(routed))))
+	result, _ = sync(false)
+	assert.Equal(t, []SyncEntry{{ID: "224.002-T", Path: routed}}, result.Deleted)
+	_, err = GetItem(t.Context(), database, "224.002-T")
+	require.Error(t, err)
+
+	write(routed, artifact("224.002-T", "recreated"))
+	result, _ = sync(false)
+	assert.Equal(t, []SyncEntry{{ID: "224.002-T", Path: routed}}, result.Added)
+	_, err = GetItem(t.Context(), database, "224.002-T")
+	require.NoError(t, err)
+
+	_, skipped, err = RehydrateWithSkipped(t.Context(), root, database)
+	require.NoError(t, err)
+	assert.Empty(t, skipped)
+	checkSkipped(result)
 }

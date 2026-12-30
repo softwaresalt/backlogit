@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/softwaresalt/backlogit/internal/config"
 	"github.com/softwaresalt/backlogit/internal/models"
 )
 
@@ -20,7 +21,7 @@ var manifestLog = slog.With("component", "manifest")
 type FileKind int
 
 const (
-	// FileKindArtifact covers Markdown artifact files under queue/, done/, active/, archive/.
+	// FileKindArtifact covers Markdown artifact files selected by workspace routing.
 	FileKindArtifact FileKind = iota
 	// FileKindStash covers the stash.jsonl intake file.
 	FileKindStash
@@ -98,10 +99,8 @@ type DiffResult struct {
 }
 
 // ClassifyFile returns the FileKind for a workspace-relative path.
-// Paths under queue/, done/, active/, blocked/, or archive/ with a .md extension
-// are classified as FileKindArtifact. stash.jsonl is FileKindStash. Paths under
-// logs/ with a .jsonl extension are FileKindLog. Known config filenames are
-// FileKindConfig. All other paths return FileKindOther.
+// It recognises historical artifact directories and the distinct stash, log and
+// config paths. BuildManifest applies the workspace registry to Markdown paths.
 func ClassifyFile(relPath string) FileKind {
 	// Normalise to forward slashes for consistent prefix matching.
 	relPath = filepath.ToSlash(relPath)
@@ -237,12 +236,22 @@ func ShouldFallback(diff DiffResult, manifestSize, maxChangedFiles int) (bool, s
 // BuildManifest walks the workspace directory tree and builds an in-memory
 // manifest keyed by workspace-relative path. Hidden directories (name starting
 // with ".") are skipped. For artifact files, it extracts the ItemID from the
-// full frontmatter using models.ParseFrontmatter. Files that cannot be
-// stat'd or read are skipped with a slog.Warn entry.
+// full frontmatter using models.ParseFrontmatter. Artifact candidates follow
+// the same registry routing as rehydration. Files that cannot be stat'd or read
+// are skipped with a slog.Warn entry.
 func BuildManifest(workspacePath string) (map[string]FileEntry, error) {
 	manifest := make(map[string]FileEntry)
+	registry, err := config.LoadRegistry(workspacePath)
+	if err != nil {
+		return nil, fmt.Errorf("build manifest: load artifact registry: %w", err)
+	}
+	_, registryStatErr := os.Stat(filepath.Join(workspacePath, "registry.yaml"))
+	if registryStatErr != nil && !os.IsNotExist(registryStatErr) {
+		return nil, fmt.Errorf("build manifest: stat artifact registry: %w", registryStatErr)
+	}
+	legacy := os.IsNotExist(registryStatErr)
 
-	err := filepath.WalkDir(workspacePath, func(path string, d fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(workspacePath, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			manifestLog.Warn("skipping unreadable entry during manifest build", "path", path, "error", walkErr)
 			return nil
@@ -270,6 +279,16 @@ func BuildManifest(workspacePath string) (map[string]FileEntry, error) {
 		}
 
 		kind := ClassifyFile(relPath)
+		if strings.HasSuffix(relPath, ".md") {
+			kind = FileKindOther
+			if ClassifyArtifactFile(relPath, registry) {
+				kind = FileKindArtifact
+			} else if legacy && !artifactFileExcluded(relPath) && (artifactPathWithin(relPath, "tasks") || ClassifyFile(relPath) == FileKindArtifact) {
+				// Keep the historical manifest locations when no registry exists;
+				// rehydration also accepts legacy tasks without counting skips.
+				kind = FileKindArtifact
+			}
+		}
 		entry := FileEntry{
 			RelPath: relPath,
 			Kind:    kind,
@@ -277,7 +296,7 @@ func BuildManifest(workspacePath string) (map[string]FileEntry, error) {
 			ModTime: info.ModTime(),
 		}
 
-		if kind == FileKindArtifact {
+		if kind == FileKindArtifact && d.Type()&os.ModeSymlink == 0 {
 			entry.ItemID = extractItemIDFromFrontmatter(path)
 		}
 
