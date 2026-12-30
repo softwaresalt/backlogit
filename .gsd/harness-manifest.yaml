@@ -618,6 +618,11 @@ artifacts:
     template: "workspace-owned harness scaffold"
     checksum: "08ff2fd31da30ada09cd0df4c9f098e571fa8ab76f3d7b4546c275525aa25503"
     note: "225-S / 224-F / 224.008-T (B08). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A08_' ./internal/mcp -v (exit 1; 3 top-level tests and 6 subtests failed, not vacuous: tool unregistered, admission mutating instead of read_only, registry row absent; clean, warning, error-finding, newer-workspace, and operational failure scenarios reached the missing registration). No production stub or implementation."
+  - path: "internal/schemacontract/artifact_schema_b10_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "02ecce060517e69003dab6c13f9960b635f7224c46af36724b39c76d3146dc72"
+    note: "225-S / 224-F / 224.010-T (B10), wave 6. Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A10_' ./internal/schemacontract -v (exit 1; 3 top-level assertion failures, not vacuous: missing docs/design-docs/artifact-schema-contract.md in docline/shape, finding-code/command-contract and upgrade/GSD prerequisite guards). No production stub or implementation; harness-surface:none is not an exemption."
 variables_used:
   # --- Added 2026-08-31 (1.5.0 merge-install gap pass) ---
   # Bindings required by the newly installed doc-review skill, the P-019 pre-push
