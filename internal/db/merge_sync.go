@@ -98,28 +98,10 @@ func MergeSync(
 
 	// Step 2: Compute diff against the prior manifest.
 	diff := ComputeDiff(manifest, current)
-	removedArtifacts := artifactRemovals(diff, manifest, current)
 
 	// Step 3: Fall back to full rehydrate when the delta exceeds the threshold.
 	fallback, reason := ShouldFallback(diff, len(manifest), mergeSyncFallbackThreshold)
-	if fallback {
-		// A dry run must never write to the database. Report that a fallback
-		// would be used, along with the computed diff, without performing the
-		// rehydrate (which clears and repopulates every table).
-		if dryRun {
-			result.Skipped, err = SkippedArtifactPaths(workspacePath)
-			if err != nil {
-				return result, manifest, fmt.Errorf("merge sync: skipped artifact paths: %w", err)
-			}
-			result.SkippedCount = len(result.Skipped)
-			result.FallbackUsed = true
-			result.FallbackReason = reason
-			result.Added = artifactSyncEntries(diff.Added)
-			result.Changed = artifactSyncEntries(diff.Changed)
-			result.Deleted = artifactSyncEntries(removedArtifacts)
-			result.Relocated = relocationSyncEntries(diff.Relocated)
-			return result, current, nil
-		}
+	if fallback && !dryRun {
 		log.Info("falling back to full rehydrate", "reason", reason)
 		_, skipped, rehydrateErr := RehydrateWithSkipped(ctx, workspacePath, database)
 		if rehydrateErr != nil {
@@ -141,6 +123,18 @@ func MergeSync(
 		return result, manifest, fmt.Errorf("merge sync: skipped artifact paths: %w", err)
 	}
 	result.SkippedCount = len(result.Skipped)
+	removedArtifacts := artifactRemovals(diff, manifest, current, result.Skipped)
+
+	// A dry-run fallback reports the diff without clearing or repopulating the database.
+	if fallback {
+		result.FallbackUsed = true
+		result.FallbackReason = reason
+		result.Added = artifactSyncEntries(diff.Added)
+		result.Changed = artifactSyncEntries(diff.Changed)
+		result.Deleted = artifactSyncEntries(removedArtifacts)
+		result.Relocated = relocationSyncEntries(diff.Relocated)
+		return result, current, nil
+	}
 
 	// Step 4: Dry run — report the diff without writing to the database.
 	if dryRun {
@@ -361,12 +355,16 @@ func MergeSync(
 
 // artifactRemovals includes old artifact IDs lost to routing or frontmatter
 // transitions as well as physically deleted artifacts. An ID still claimed by
-// another current artifact must not be removed from the shared index.
-func artifactRemovals(diff DiffResult, manifest, current map[string]FileEntry) []FileEntry {
+// another successfully validated current artifact must not be removed from the shared index.
+func artifactRemovals(diff DiffResult, manifest, current map[string]FileEntry, skipped []string) []FileEntry {
 	var removals []FileEntry
+	skippedPaths := make(map[string]bool, len(skipped))
+	for _, path := range skipped {
+		skippedPaths[path] = true
+	}
 	currentIDs := make(map[string]bool)
 	for _, entry := range current {
-		if entry.Kind == FileKindArtifact && entry.ItemID != "" {
+		if entry.Kind == FileKindArtifact && entry.ItemID != "" && !skippedPaths[entry.RelPath] {
 			currentIDs[entry.ItemID] = true
 		}
 	}

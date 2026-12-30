@@ -315,25 +315,114 @@ func TestU224A02_MergeSyncPreservesIDClaimedByAnotherRoute(t *testing.T) {
 		require.NoError(t, os.WriteFile(target, []byte(data), 0o600))
 	}
 	const id = "224.002-T"
-	artifact := "---\nid: " + id + "\ntitle: stable\nstatus: active\nartifact_type: task\n---\n"
+	artifact := func(title string) string {
+		return "---\nid: " + id + "\ntitle: " + title + "\nstatus: active\nartifact_type: task\n---\n"
+	}
 	write("registry.yaml", "directories:\n  - path: routed\n")
 	write("queue/stable.md", "---\nid: 224.001-T\ntitle: stable\nstatus: active\nartifact_type: task\n---\n")
 	for _, path := range []string{"notes/one.md", "notes/two.md", "notes/three.md"} {
 		write(path, "not an artifact\n")
 	}
-	write("routed/item.md", artifact)
-	write("unused/item.md", artifact)
+	write("routed/item.md", artifact("old"))
+	write("unused/item.md", artifact("replacement"))
 	_, _, err := RehydrateWithSkipped(t.Context(), root, database)
 	require.NoError(t, err)
 	manifest, err := BuildManifest(root)
 	require.NoError(t, err)
 
 	write("registry.yaml", "directories:\n  - path: unused\n")
+	preview, _, err := MergeSync(t.Context(), root, database, manifest, true)
+	require.NoError(t, err)
+	assert.Empty(t, preview.Deleted, "the ID is still claimed by the newly routed valid file")
 	result, _, err := MergeSync(t.Context(), root, database, manifest, false)
 	require.NoError(t, err)
 	assert.False(t, result.FallbackUsed)
 	assert.Empty(t, result.Deleted, "the ID is still claimed by the newly routed file")
 	assert.Equal(t, []SyncEntry{{ID: id, Path: "unused/item.md"}}, result.Changed)
-	_, err = GetItem(t.Context(), database, id)
+	item, err := GetItem(t.Context(), database, id)
 	require.NoError(t, err)
+	assert.Equal(t, "replacement", item.Title)
+}
+
+func TestU224A02_MergeSyncInvalidReplacementRemovesStaleID(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		preexisting bool
+	}{
+		{name: "existing file becomes routed", preexisting: true},
+		{name: "new routed file is added"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			database := setupB01Database(t)
+			write := func(path, data string) {
+				t.Helper()
+				target := filepath.Join(root, filepath.FromSlash(path))
+				require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+				require.NoError(t, os.WriteFile(target, []byte(data), 0o600))
+			}
+			const id = "224.002-T"
+			const oldPath = "routed/item.md"
+			const newPath = "unused/item.md"
+			const registry = "registry.yaml"
+			artifact := func(title string) string {
+				return "---\nid: " + id + "\ntitle: " + title + "\nstatus: active\nartifact_type: task\n---\n"
+			}
+			write(registry, "directories:\n  - path: routed\n")
+			write("queue/stable.md", "---\nid: 224.001-T\ntitle: stable\nstatus: active\nartifact_type: task\n---\n")
+			for _, path := range []string{"notes/one.md", "notes/two.md", "notes/three.md", "notes/four.md"} {
+				write(path, "not an artifact\n")
+			}
+			write(oldPath, artifact("stale"))
+			if tc.preexisting {
+				write(newPath, artifact("not routed"))
+			}
+			_, _, err := RehydrateWithSkipped(t.Context(), root, database)
+			require.NoError(t, err)
+			manifest, err := BuildManifest(root)
+			require.NoError(t, err)
+			if tc.preexisting {
+				assert.Equal(t, FileKindOther, manifest[newPath].Kind)
+			}
+
+			write(registry, "directories:\n  - path: unused\n")
+			write(newPath, "---\nid: "+id+"\nstatus: active\nartifact_type: task\n---\n")
+			current, err := BuildManifest(root)
+			require.NoError(t, err)
+			assert.Equal(t, id, current[newPath].ItemID, "frontmatter ID alone must not protect a stale indexed ID")
+			preview, _, err := MergeSync(t.Context(), root, database, manifest, true)
+			require.NoError(t, err)
+			assert.False(t, preview.FallbackUsed)
+			assert.Equal(t, []SyncEntry{{ID: id, Path: oldPath}}, preview.Deleted)
+			assert.Equal(t, []string{newPath}, preview.Skipped)
+			assert.Equal(t, 1, preview.SkippedCount)
+			item, err := GetItem(t.Context(), database, id)
+			require.NoError(t, err)
+			assert.Equal(t, "stale", item.Title, "dry run must preserve the indexed item")
+
+			result, next, err := MergeSync(t.Context(), root, database, manifest, false)
+			require.NoError(t, err)
+			assert.False(t, result.FallbackUsed)
+			assert.Equal(t, preview.Deleted, result.Deleted)
+			assert.Equal(t, preview.Skipped, result.Skipped)
+			assert.Equal(t, 1, result.SkippedCount)
+			_, err = GetItem(t.Context(), database, id)
+			require.Error(t, err, "an invalid replacement must not retain the stale index row")
+
+			write(newPath, artifact("repaired"))
+			result, _, err = MergeSync(t.Context(), root, database, next, false)
+			require.NoError(t, err)
+			assert.False(t, result.FallbackUsed)
+			assert.Empty(t, result.Skipped)
+			assert.Empty(t, result.Deleted)
+			if tc.preexisting {
+				assert.Equal(t, []SyncEntry{{ID: id, Path: newPath}}, result.Changed)
+			} else {
+				assert.Equal(t, []SyncEntry{{ID: id, Path: newPath}}, result.Added)
+			}
+			item, err = GetItem(t.Context(), database, id)
+			require.NoError(t, err)
+			assert.Equal(t, "repaired", item.Title)
+		})
+	}
 }
