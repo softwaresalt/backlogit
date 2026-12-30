@@ -110,24 +110,49 @@ func TestMergeSyncIntegration_DeletedArtifactRemovedFromIndex(t *testing.T) {
 }
 
 func TestMergeSyncIntegration_RelocatedArtifactUpdatesPath(t *testing.T) {
-	root, database, manifest := setupMergeSyncWorkspace(t)
-	ctx := context.Background()
+	for _, tc := range []struct {
+		name     string
+		dir      string
+		registry bool
+	}{
+		{name: "default archive", dir: "archive"},
+		{name: "registry-routed done", dir: "done", registry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, database, manifest := setupMergeSyncWorkspace(t)
+			ctx := context.Background()
+			storageRoot := core.WorkspaceStorageRoot(root)
+			if tc.registry {
+				require.NoError(t, os.WriteFile(filepath.Join(storageRoot, "registry.yaml"), []byte("directories:\n  - path: done\n"), 0o644))
+			}
 
-	doneDir := filepath.Join(root, ".backlogit", "done")
-	require.NoError(t, os.MkdirAll(doneDir, 0o755))
-	require.NoError(t, os.Rename(
-		filepath.Join(root, ".backlogit", "queue", "050-F.md"),
-		filepath.Join(doneDir, "050-F.md"),
-	))
+			destination := filepath.Join(storageRoot, tc.dir)
+			require.NoError(t, os.MkdirAll(destination, 0o755))
+			require.NoError(t, os.Rename(
+				filepath.Join(storageRoot, "queue", "050-F.md"),
+				filepath.Join(destination, "050-F.md"),
+			))
 
-	storageRoot := core.WorkspaceStorageRoot(root)
-	result, _, err := db.MergeSync(ctx, storageRoot, database, manifest, false)
-	require.NoError(t, err)
+			preview, _, err := db.MergeSync(ctx, storageRoot, database, manifest, true)
+			require.NoError(t, err)
+			result, next, err := db.MergeSync(ctx, storageRoot, database, manifest, false)
+			require.NoError(t, err)
 
-	assert.Empty(t, result.Added, "relocation must not appear in Added")
-	assert.Empty(t, result.Deleted, "relocation must not appear in Deleted")
-	require.Len(t, result.Relocated, 1)
-	assert.Equal(t, "050-F", result.Relocated[0].ID)
+			for _, got := range []db.MergeSyncResult{preview, result} {
+				assert.False(t, got.FallbackUsed)
+				assert.Empty(t, got.Added, "relocation must not appear in Added")
+				assert.Empty(t, got.Changed, "relocation must not appear in Changed")
+				assert.Empty(t, got.Deleted, "relocation must not appear in Deleted")
+				assert.Equal(t, []db.SyncEntry{{ID: "050-F", Path: tc.dir + "/050-F.md"}}, got.Relocated)
+				assert.Empty(t, got.Skipped)
+			}
+			item, err := db.GetItem(ctx, database, "050-F")
+			require.NoError(t, err)
+			assert.Equal(t, "Integration Feature A", item.Title)
+			assert.Equal(t, "050-F", next[tc.dir+"/050-F.md"].ItemID)
+			assert.NotContains(t, next, "queue/050-F.md")
+		})
+	}
 }
 
 func TestMergeSyncIntegration_StashChangeTriggersRefresh(t *testing.T) {

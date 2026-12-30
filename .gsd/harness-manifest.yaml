@@ -586,7 +586,7 @@ artifacts:
   - path: "internal/db/artifact_schema_b02_harness_test.go"
     primitive: 1
     template: "workspace-owned harness scaffold"
-    checksum: "d83c58cca6ecc122d002eaaeff5f67f34be5657b57689ed3730370591724f837"
+    checksum: "ad6f206fc871f35f8ae91f02ce81eecada0a68493b968e51e4e57aa3643dd2e7"
     note: "225-S / 224-F / 224.002-T (B02). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A02_' ./internal/cli ./internal/mcp ./internal/db (exit 1; merge sync omits skipped and skipped_count in both empty and invalid fixture cases, including dry_run=true and false). No production stub."
   - path: "internal/mcp/artifact_schema_b02_harness_test.go"
     primitive: 1
