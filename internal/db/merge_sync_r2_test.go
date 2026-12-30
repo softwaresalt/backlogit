@@ -188,6 +188,71 @@ func TestR2MergeSyncDuplicateWinnerMatchesWalkDir(t *testing.T) {
 	}
 }
 
+func TestR2MergeSyncEarlierDuplicateChangePreservesUnchangedWinner(t *testing.T) {
+	for _, operation := range []string{"edited", "added"} {
+		t.Run(operation, func(t *testing.T) {
+			root := t.TempDir()
+			database := setupTestDB(t)
+			ctx := context.Background()
+			const id = "001-F"
+			const earlier = "queue/a.md"
+			const later = "queue/z.md"
+			for _, name := range []string{"one", "two", "three", "four", "five"} {
+				require.NoError(t, os.WriteFile(filepath.Join(root, name+".txt"), []byte(name), 0o600))
+			}
+			if operation == "edited" {
+				writeR2DuplicateArtifact(t, root, earlier, id, "Earlier", "003-F")
+			}
+			writeR2DuplicateArtifact(t, root, later, id, "Later", "003-F")
+			_, manifest, err := db.RehydrateWithManifest(ctx, root, database)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, "Later", "003-F")
+
+			writeR2DuplicateArtifact(t, root, earlier, id, "Earlier changed", "002-F")
+			if operation == "edited" {
+				stamp := manifest[earlier].ModTime.Add(time.Second)
+				target := filepath.Join(root, filepath.FromSlash(earlier))
+				require.NoError(t, os.Chtimes(target, stamp, stamp))
+			}
+			current, err := db.BuildManifest(root)
+			require.NoError(t, err)
+			assert.Equal(t, manifest[later], current[later], "winner must be unchanged")
+			diff := db.ComputeDiff(manifest, current)
+			assert.Empty(t, diff.Deleted)
+			assert.Empty(t, diff.Relocated)
+			if operation == "edited" {
+				require.Len(t, diff.Changed, 1)
+				assert.Equal(t, earlier, diff.Changed[0].RelPath)
+				assert.Empty(t, diff.Added)
+			} else {
+				require.Len(t, diff.Added, 1)
+				assert.Equal(t, earlier, diff.Added[0].RelPath)
+				assert.Empty(t, diff.Changed)
+			}
+
+			preview, _, err := db.MergeSync(ctx, root, database, manifest, true)
+			require.NoError(t, err)
+			assert.False(t, preview.FallbackUsed)
+			requireR2DuplicateWinner(t, database, id, "Later", "003-F")
+			result, next, err := db.MergeSync(ctx, root, database, manifest, false)
+			require.NoError(t, err)
+			assert.False(t, result.FallbackUsed)
+			if operation == "edited" {
+				assert.Equal(t, []db.SyncEntry{{ID: id, Path: earlier}}, result.Changed)
+			} else {
+				assert.Equal(t, []db.SyncEntry{{ID: id, Path: earlier}}, result.Added)
+			}
+			requireR2DuplicateWinner(t, database, id, "Later", "003-F")
+			_, _, err = db.MergeSync(ctx, root, database, next, false)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, "Later", "003-F")
+			_, _, err = db.RehydrateWithManifest(ctx, root, database)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, "Later", "")
+		})
+	}
+}
+
 func writeR2DuplicateArtifact(t *testing.T, root, path, id, title, target string) {
 	t.Helper()
 	absPath := filepath.Join(root, filepath.FromSlash(path))

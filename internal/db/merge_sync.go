@@ -366,14 +366,22 @@ func MergeSync(
 }
 
 // survivingArtifactSources refreshes the last valid current source for an ID
-// whose old source disappeared, moved, or stopped routing. Full rehydration
-// walks paths in filepath.WalkDir order, so the last valid source is the indexed winner.
+// whose sources changed. Full rehydration walks paths in filepath.WalkDir order,
+// so the last valid source is the indexed winner, even when it is unchanged.
 func survivingArtifactSources(diff DiffResult, manifest, current map[string]FileEntry, skipped []string) []FileEntry {
 	skippedPaths := make(map[string]bool, len(skipped))
 	for _, path := range skipped {
 		skippedPaths[path] = true
 	}
 	affected := make(map[string]bool)
+	addCurrent := func(entry FileEntry) {
+		if entry.Kind == FileKindArtifact && entry.ItemID != "" && !skippedPaths[entry.RelPath] {
+			affected[entry.ItemID] = true
+		}
+	}
+	for _, entry := range diff.Added {
+		addCurrent(entry)
+	}
 	for _, old := range diff.Deleted {
 		if old.Kind == FileKindArtifact && old.ItemID != "" {
 			affected[old.ItemID] = true
@@ -385,6 +393,7 @@ func survivingArtifactSources(diff DiffResult, manifest, current map[string]File
 		}
 	}
 	for _, entry := range diff.Changed {
+		addCurrent(entry)
 		old, ok := manifest[entry.RelPath]
 		if ok && old.Kind == FileKindArtifact && old.ItemID != "" &&
 			(entry.Kind != FileKindArtifact || entry.ItemID != old.ItemID) {
