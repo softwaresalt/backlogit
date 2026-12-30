@@ -2,6 +2,9 @@ package db
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +13,68 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestU224A02_MergeSyncUsesManifestScanForSkippedPaths(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "merge_sync.go", nil, 0)
+	require.NoError(t, err)
+	for _, declaration := range file.Decls {
+		fn, ok := declaration.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "MergeSync" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if ident, ok := call.Fun.(*ast.Ident); ok {
+				assert.NotContains(t, []string{"SkippedArtifactPaths", "scanArtifactFiles"}, ident.Name, "incremental sync must carry skipped paths from its manifest scan")
+			}
+			return true
+		})
+		return
+	}
+	t.Fatal("MergeSync not found")
+}
+
+func TestU224A02_ManifestSkippedMatchesRehydrateRouting(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		registry string
+		want     []string
+	}{
+		{name: "legacy tasks are not skips"},
+		{name: "hidden path explicitly routed", registry: "directories:\n  - path: .private\n", want: []string{".private/bad.md", "queue/bad.md"}},
+		{name: "root route includes hidden paths", registry: "directories:\n  - path: .\n", want: []string{".private/bad.md", "other/bad.md", "queue/bad.md", "tasks/legacy.md"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, path := range []string{"queue/bad.md", "tasks/legacy.md", ".private/bad.md", "other/bad.md"} {
+				target := filepath.Join(root, filepath.FromSlash(path))
+				require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+				require.NoError(t, os.WriteFile(target, []byte("---\nid: [\n---\n"), 0o600))
+			}
+			if tc.registry != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(root, "registry.yaml"), []byte(tc.registry), 0o600))
+			}
+			manifest, skipped, err := buildManifest(root)
+			require.NoError(t, err)
+			rehydrateSkipped, err := SkippedArtifactPaths(root)
+			require.NoError(t, err)
+			want := tc.want
+			if tc.registry == "" {
+				want = []string{"queue/bad.md"}
+			}
+			assert.Equal(t, want, skipped)
+			assert.Equal(t, rehydrateSkipped, skipped)
+			assert.Contains(t, manifest, "queue/bad.md")
+			if tc.registry == "" {
+				assert.Contains(t, manifest, "tasks/legacy.md")
+				assert.NotContains(t, manifest, ".private/bad.md")
+			}
+		})
+	}
+}
 
 func TestU224A02_MergeSyncReturnsSkippedPaths(t *testing.T) {
 	for _, tc := range []struct {

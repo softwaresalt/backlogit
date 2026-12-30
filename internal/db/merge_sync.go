@@ -91,7 +91,7 @@ func MergeSync(
 	result.Skipped = []string{}
 
 	// Step 1: Build current manifest from the filesystem.
-	current, err := BuildManifest(workspacePath)
+	current, skipped, err := buildManifest(workspacePath)
 	if err != nil {
 		return result, manifest, fmt.Errorf("merge sync: build manifest: %w", err)
 	}
@@ -118,10 +118,7 @@ func MergeSync(
 		return result, newManifest, nil
 	}
 
-	result.Skipped, err = SkippedArtifactPaths(workspacePath)
-	if err != nil {
-		return result, manifest, fmt.Errorf("merge sync: skipped artifact paths: %w", err)
-	}
+	result.Skipped = skipped
 	result.SkippedCount = len(result.Skipped)
 	removedArtifacts := artifactRemovals(diff, manifest, current, result.Skipped)
 

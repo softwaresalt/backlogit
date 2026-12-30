@@ -677,12 +677,20 @@ func (s *Server) RegisterTools() {
 	s.addTool(
 		mcplib.NewTool("backlogit_schema_show",
 			mcplib.WithDescription("Show the producer and workspace artifact schema contract without opening the workspace for mutation; reports newer workspace requirements without refusing them."),
+			mcplib.WithReadOnlyHintAnnotation(true),
+			mcplib.WithDestructiveHintAnnotation(false),
+			mcplib.WithIdempotentHintAnnotation(true),
+			mcplib.WithOpenWorldHintAnnotation(false),
 		),
 		s.handleSchemaShow,
 	)
 	s.addTool(
 		mcplib.NewTool("backlogit_schema_verify",
 			mcplib.WithDescription("Verify workspace and artifact schema contracts without opening SQLite or writing files; returns findings as a normal result even when errors are found."),
+			mcplib.WithReadOnlyHintAnnotation(true),
+			mcplib.WithDestructiveHintAnnotation(false),
+			mcplib.WithIdempotentHintAnnotation(true),
+			mcplib.WithOpenWorldHintAnnotation(false),
 		),
 		s.handleSchemaVerify,
 	)

@@ -359,21 +359,26 @@ func parseMarkdownArtifact(path string) (*models.Artifact, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
+	_, artifact, err := parseMarkdownArtifactData(path, data)
+	return artifact, err
+}
 
+func parseMarkdownArtifactData(path string, data []byte) (string, *models.Artifact, error) {
 	fm, body, err := models.ParseFrontmatter(string(data))
 	if err != nil {
-		return nil, fmt.Errorf("parse frontmatter %s: %w", path, err)
+		return "", nil, fmt.Errorf("parse frontmatter %s: %w", path, err)
 	}
 	if fm == nil {
-		return nil, nil
+		return "", nil, nil
 	}
 
+	id, _ := fm["id"].(string)
 	artifact, err := models.ArtifactFromFrontmatter(fm, body)
 	if err != nil {
-		return nil, fmt.Errorf("artifact from frontmatter %s: %w", path, err)
+		return id, nil, fmt.Errorf("artifact from frontmatter %s: %w", path, err)
 	}
 
-	return artifact, nil
+	return id, artifact, nil
 }
 
 func upsertDependencyTx(ctx context.Context, tx *sql.Tx, itemID, dependsOn, depType string) error {

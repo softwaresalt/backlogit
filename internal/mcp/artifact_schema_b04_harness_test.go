@@ -32,6 +32,34 @@ func TestU224A04_SchemaShowMCPRegistrationAndReadAdmission(t *testing.T) {
 	assert.Equal(t, mcp.OpReadOnly, mcp.ClassifyToolOperation("backlogit_schema_show", nil), "schema show is read-only")
 }
 
+func TestU224A04_SchemaToolsAdvertiseReadOnlyClosedWorldAnnotations(t *testing.T) {
+	server := mcp.NewServerForRoot(t.TempDir())
+	for _, name := range []string{"backlogit_schema_show", "backlogit_schema_verify"} {
+		t.Run(name, func(t *testing.T) {
+			for _, tool := range server.ToolDefs() {
+				if tool.Name != name {
+					continue
+				}
+				encoded, err := json.Marshal(tool)
+				require.NoError(t, err)
+				var advertised struct {
+					Annotations map[string]bool `json:"annotations"`
+				}
+				require.NoError(t, json.Unmarshal(encoded, &advertised))
+				for _, hint := range []string{"readOnlyHint", "idempotentHint", "destructiveHint", "openWorldHint"} {
+					assert.Contains(t, advertised.Annotations, hint, "the wire contract must explicitly advertise %s", hint)
+				}
+				assert.True(t, advertised.Annotations["readOnlyHint"])
+				assert.True(t, advertised.Annotations["idempotentHint"])
+				assert.False(t, advertised.Annotations["destructiveHint"])
+				assert.False(t, advertised.Annotations["openWorldHint"])
+				return
+			}
+			t.Fatalf("tool %s is not registered", name)
+		})
+	}
+}
+
 func TestU224A04_SchemaShowCLIParityAndNewerWorkspace(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
