@@ -2,9 +2,11 @@ package db_test
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,4 +90,127 @@ func TestR2MergeSyncRefreshesUnchangedSurvivingDuplicate(t *testing.T) {
 			assert.Equal(t, "002-F", links[0].TargetID)
 		})
 	}
+}
+
+func TestR2MergeSyncRelocationRefreshesUnchangedDuplicateWinner(t *testing.T) {
+	root := t.TempDir()
+	database := setupTestDB(t)
+	ctx := context.Background()
+	const id = "001-F"
+	const survivor = "queue/survivor.md"
+	const oldPath = "queue/z/old.md"
+	const newPath = "archive/old.md"
+	writeR2DuplicateArtifact(t, root, survivor, id, "Survivor", "002-F")
+	writeR2DuplicateArtifact(t, root, oldPath, id, "Old", "003-F")
+	for _, name := range []string{"one", "two", "three", "four"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name+".txt"), []byte(name), 0o600))
+	}
+	_, manifest, err := db.RehydrateWithManifest(ctx, root, database)
+	require.NoError(t, err)
+	requireR2DuplicateWinner(t, database, id, "Old", "")
+
+	target := filepath.Join(root, filepath.FromSlash(newPath))
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+	require.NoError(t, os.Rename(filepath.Join(root, filepath.FromSlash(oldPath)), target))
+	current, err := db.BuildManifest(root)
+	require.NoError(t, err)
+	diff := db.ComputeDiff(manifest, current)
+	require.Len(t, diff.Relocated, 1)
+	require.Equal(t, oldPath, diff.Relocated[0].OldPath)
+	require.Equal(t, newPath, diff.Relocated[0].NewPath)
+	assert.Empty(t, diff.Deleted)
+
+	result, _, err := db.MergeSync(ctx, root, database, manifest, false)
+	require.NoError(t, err)
+	assert.False(t, result.FallbackUsed)
+	assert.Equal(t, []db.SyncEntry{{ID: id, Path: newPath}}, result.Relocated)
+	assert.Empty(t, result.Deleted)
+	requireR2DuplicateWinner(t, database, id, "Survivor", "002-F")
+	_, _, err = db.RehydrateWithManifest(ctx, root, database)
+	require.NoError(t, err)
+	requireR2DuplicateWinner(t, database, id, "Survivor", "")
+}
+
+func TestR2MergeSyncDuplicateWinnerMatchesWalkDir(t *testing.T) {
+	for _, operation := range []string{"unchanged survivors after deletion", "changed sources in same batch"} {
+		t.Run(operation, func(t *testing.T) {
+			root := t.TempDir()
+			database := setupTestDB(t)
+			ctx := context.Background()
+			const id = "001-F"
+			const nested = "queue/a/x.md"
+			const flat = "queue/a.md"
+			const oldPath = "queue/z/old.md"
+			writeR2DuplicateArtifact(t, root, nested, id, "Nested", "002-F")
+			writeR2DuplicateArtifact(t, root, flat, id, "Flat", "003-F")
+			writeR2DuplicateArtifact(t, root, oldPath, id, "Old", "004-F")
+			for _, name := range []string{"one", "two", "three", "four", "five"} {
+				require.NoError(t, os.WriteFile(filepath.Join(root, name+".txt"), []byte(name), 0o600))
+			}
+			_, manifest, err := db.RehydrateWithManifest(ctx, root, database)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, "Old", "")
+
+			expected := "Flat"
+			if operation == "unchanged survivors after deletion" {
+				require.NoError(t, os.Remove(filepath.Join(root, filepath.FromSlash(oldPath))))
+				// The flat file follows the directory named a in WalkDir, despite
+				// sorting before a/x.md when comparing raw path strings.
+			} else {
+				expected = "Flat changed"
+				for _, source := range []struct{ path, title, target string }{
+					{nested, "Nested changed", "002-F"}, {flat, expected, "003-F"},
+				} {
+					writeR2DuplicateArtifact(t, root, source.path, id, source.title, source.target)
+					stamp := manifest[source.path].ModTime.Add(time.Second)
+					target := filepath.Join(root, filepath.FromSlash(source.path))
+					require.NoError(t, os.Chtimes(target, stamp, stamp))
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(oldPath)), []byte("---\nid: 005-F\ntitle: Other\nstatus: queued\nartifact_type: feature\n---\n"), 0o600))
+			}
+			current, err := db.BuildManifest(root)
+			require.NoError(t, err)
+			diff := db.ComputeDiff(manifest, current)
+			if operation == "unchanged survivors after deletion" {
+				require.Len(t, diff.Deleted, 1)
+				assert.Empty(t, diff.Changed)
+			} else {
+				require.Len(t, diff.Changed, 3)
+			}
+			result, _, err := db.MergeSync(ctx, root, database, manifest, false)
+			require.NoError(t, err)
+			assert.False(t, result.FallbackUsed)
+			requireR2DuplicateWinner(t, database, id, expected, "003-F")
+			_, _, err = db.RehydrateWithManifest(ctx, root, database)
+			require.NoError(t, err)
+			requireR2DuplicateWinner(t, database, id, expected, "")
+		})
+	}
+}
+
+func writeR2DuplicateArtifact(t *testing.T, root, path, id, title, target string) {
+	t.Helper()
+	absPath := filepath.Join(root, filepath.FromSlash(path))
+	require.NoError(t, os.MkdirAll(filepath.Dir(absPath), 0o755))
+	data := "---\nid: " + id + "\ntitle: " + title + "\nstatus: queued\nartifact_type: feature\ndependencies:\n  - id: " + target + "\n    type: blocks\nlinks:\n  - target_id: " + target + "\n    link_type: related_to\n---\n"
+	require.NoError(t, os.WriteFile(absPath, []byte(data), 0o600))
+}
+
+func requireR2DuplicateWinner(t *testing.T, database *sql.DB, id, title, target string) {
+	t.Helper()
+	ctx := context.Background()
+	item, err := db.GetItem(ctx, database, id)
+	require.NoError(t, err)
+	assert.Equal(t, title, item.Title)
+	if target == "" {
+		return
+	}
+	deps, err := db.GetDependencies(ctx, database, id)
+	require.NoError(t, err)
+	require.Len(t, deps, 1)
+	assert.Equal(t, target, deps[0].DependsOn)
+	links, err := db.GetLinks(ctx, database, id)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.Equal(t, target, links[0].TargetID)
 }

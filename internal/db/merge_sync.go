@@ -161,7 +161,9 @@ func MergeSync(
 			upsertTargets = append(upsertTargets, entry)
 		}
 	}
-	sort.Slice(upsertTargets, func(i, j int) bool { return upsertTargets[i].RelPath < upsertTargets[j].RelPath })
+	sort.Slice(upsertTargets, func(i, j int) bool {
+		return artifactPathWalkLess(upsertTargets[i].RelPath, upsertTargets[j].RelPath)
+	})
 
 	// failedPaths accumulates RelPath values for artifacts that failed to parse
 	// or upsert. After the transaction, their prior manifest entries are restored
@@ -364,8 +366,8 @@ func MergeSync(
 }
 
 // survivingArtifactSources refreshes the last valid current source for an ID
-// whose old source disappeared or stopped routing. Full rehydration walks paths
-// in lexical order, so the last valid source is the indexed winner.
+// whose old source disappeared, moved, or stopped routing. Full rehydration
+// walks paths in filepath.WalkDir order, so the last valid source is the indexed winner.
 func survivingArtifactSources(diff DiffResult, manifest, current map[string]FileEntry, skipped []string) []FileEntry {
 	skippedPaths := make(map[string]bool, len(skipped))
 	for _, path := range skipped {
@@ -375,6 +377,11 @@ func survivingArtifactSources(diff DiffResult, manifest, current map[string]File
 	for _, old := range diff.Deleted {
 		if old.Kind == FileKindArtifact && old.ItemID != "" {
 			affected[old.ItemID] = true
+		}
+	}
+	for _, relocation := range diff.Relocated {
+		if relocation.ItemID != "" {
+			affected[relocation.ItemID] = true
 		}
 	}
 	for _, entry := range diff.Changed {
@@ -389,7 +396,7 @@ func survivingArtifactSources(diff DiffResult, manifest, current map[string]File
 		if !affected[entry.ItemID] || entry.Kind != FileKindArtifact || skippedPaths[entry.RelPath] {
 			continue
 		}
-		if winner, ok := winners[entry.ItemID]; !ok || entry.RelPath > winner.RelPath {
+		if winner, ok := winners[entry.ItemID]; !ok || artifactPathWalkLess(winner.RelPath, entry.RelPath) {
 			winners[entry.ItemID] = entry
 		}
 	}
@@ -398,6 +405,20 @@ func survivingArtifactSources(diff DiffResult, manifest, current map[string]File
 		sources = append(sources, entry)
 	}
 	return sources
+}
+
+// artifactPathWalkLess compares workspace-relative paths in filepath.WalkDir
+// order: sibling names are lexical, and a directory's subtree precedes its next
+// sibling. Comparing whole paths would order queue/a.md before queue/a/x.md.
+func artifactPathWalkLess(left, right string) bool {
+	leftParts := strings.Split(filepath.ToSlash(left), "/")
+	rightParts := strings.Split(filepath.ToSlash(right), "/")
+	for i := 0; i < len(leftParts) && i < len(rightParts); i++ {
+		if leftParts[i] != rightParts[i] {
+			return leftParts[i] < rightParts[i]
+		}
+	}
+	return len(leftParts) < len(rightParts)
 }
 
 // artifactRemovals includes old artifact IDs lost to routing or frontmatter
