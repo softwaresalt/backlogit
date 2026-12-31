@@ -165,7 +165,7 @@ manual checks voluntarily.
 | --- | --- |
 | `DA11CD1A` | Operator-accepted B02 P2 for `224.002-T`: incremental same-ID malformed replacement can leave a stale old-route SQLite row; full sync removes it; no fourth fix cycle |
 | `A7032104` | Capture-only proposal to persist content hash plus file path alongside artifact ID; Stage deliberation required; not an authorship proof or a B02 remedy |
-| `8A274E39` | Capture-only FIFO/irregular-file sync hazard; operator accepted the developer-machine threat-model extension; full rehydration and incremental manifest sync can block on Linux/macOS; preserved uncommitted |
+| `8A274E39` | Capture-only FIFO/irregular-file sync hazard; operator accepted the developer-machine threat-model extension; full rehydration and incremental manifest sync can block on Linux/macOS; captured uncommitted before closure and now recorded in `.backlogit/stash.jsonl` by this PR |
 | `E6A96E49` | Invalid sole-source stale row, related to B02; separate capture |
 | `35EE7A5A` | Hidden-directory sync discrepancy; separate capture |
 | `19CBA385` | Invalid legacy duplicate winner; separate capture |
