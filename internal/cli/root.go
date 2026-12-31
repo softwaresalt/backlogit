@@ -38,6 +38,36 @@ type jsonrpcInterceptor struct {
 	cmdPath string
 }
 
+func (j *jsonrpcInterceptor) writeResult() error {
+	if !j.enabled || j.buf == nil {
+		return nil
+	}
+	raw := bytes.TrimSpace(j.buf.Bytes())
+	if len(raw) == 0 {
+		return nil
+	}
+	if err := writeJSONRPCResult(j.origOut, j.cmdPath, raw); err != nil {
+		return err
+	}
+	j.wrapped = true
+	return nil
+}
+
+func (j *jsonrpcInterceptor) writeError(err error) error {
+	if !j.enabled {
+		return nil
+	}
+	b, wrapErr := format.WrapError(j.cmdPath, format.ErrCodeServerError, err.Error())
+	if wrapErr != nil {
+		return wrapErr
+	}
+	if _, writeErr := fmt.Fprintf(j.origOut, "%s\n", b); writeErr != nil {
+		return fmt.Errorf("write JSON-RPC error response: %w", writeErr)
+	}
+	j.wrapped = true
+	return nil
+}
+
 var versionTemplateOnce sync.Once
 
 // Execute creates the root command and runs it. When --jsonrpc is active and
@@ -78,7 +108,7 @@ func Execute() error {
 	if !jsonrpcRequested {
 		return err
 	}
-	if err != nil && jsonrpcRequested {
+	if !jctx.wrapped && err != nil {
 		cmdPath := jctx.cmdPath
 		if cmdPath == "" {
 			cmdPath = "backlogit"
@@ -123,16 +153,16 @@ func Execute() error {
 	captured, _ := root.OutOrStdout().(*bytes.Buffer)
 	if jctx.wrapped {
 		if captured == nil {
-			return nil
+			return err
 		}
 		raw := bytes.TrimSpace(captured.Bytes())
 		if len(raw) == 0 {
-			return nil
+			return err
 		}
-		if _, err = fmt.Fprintf(origOut, "%s\n", raw); err != nil {
-			return fmt.Errorf("write JSON-RPC captured response: %w", err)
+		if _, writeErr := fmt.Fprintf(origOut, "%s\n", raw); writeErr != nil {
+			return fmt.Errorf("write JSON-RPC captured response: %w", writeErr)
 		}
-		return nil
+		return err
 	}
 	cmdPath := jctx.cmdPath
 	if cmdPath == "" && executed != nil {
@@ -197,28 +227,7 @@ stash follow-up work for later planning.`,
 			return nil
 		},
 		PersistentPostRunE: func(_ *cobra.Command, _ []string) error {
-			if !jctx.enabled || jctx.buf == nil {
-				return nil
-			}
-			raw := bytes.TrimSpace(jctx.buf.Bytes())
-			if len(raw) == 0 {
-				return nil
-			}
-			var result any
-			if len(raw) > 0 {
-				if err := json.Unmarshal(raw, &result); err != nil {
-					result = string(raw)
-				}
-			}
-			b, err := format.WrapResult(jctx.cmdPath, result)
-			if err != nil {
-				return err
-			}
-			if _, err = fmt.Fprintf(jctx.origOut, "%s\n", b); err != nil {
-				return fmt.Errorf("write JSON-RPC post-run response: %w", err)
-			}
-			jctx.wrapped = true
-			return nil
+			return jctx.writeResult()
 		},
 	}
 	root.SetContext(context.WithValue(context.Background(), versionLatestLookupContextKey{}, latestLookup))
@@ -250,6 +259,7 @@ stash follow-up work for later planning.`,
 	root.AddCommand(NewCustodyCmd(&cwd))
 	root.AddCommand(newDeliberateCommand(&cwd))
 	root.AddCommand(NewMetadataCmd(&cwd))
+	root.AddCommand(newSchemaCommand(&cwd, jctx))
 	root.AddCommand(newArchiveCommand(&cwd))
 	root.AddCommand(newMigrateCommand(&cwd))
 	root.AddCommand(newAdoptCommand(&cwd))
@@ -993,17 +1003,23 @@ backlogit binary into the chosen target tool directory, and configures .mcp.json
 }
 
 func newSyncCommand(cwd *string) *cobra.Command {
-	return &cobra.Command{
+	var outputFormat string
+	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Rehydrate the SQLite index from Markdown source files",
 		Long: `Rebuild the backlogit SQLite cache from the Markdown and JSONL files in
 the workspace.
 
 Use this after making manual changes to .backlog or .backlogit files or when you want to
-force the disposable cache to match the file-backed source of truth.`,
+force the disposable cache to match the file-backed source of truth. JSON output
+includes skipped artifact paths and their count.`,
 		Example: `  backlogit sync
+  backlogit sync --format json
   backlogit --cwd D:\Source\MyProject sync`,
 		RunE: func(cmd *cobra.Command, _ []string) (retErr error) {
+			if outputFormat != "text" && outputFormat != "json" {
+				return fmt.Errorf("invalid format %q: expected text or json", outputFormat)
+			}
 			ctx := context.Background()
 			ws, err := core.NewWorkspace(ctx, *cwd)
 			if err != nil {
@@ -1024,9 +1040,17 @@ force the disposable cache to match the file-backed source of truth.`,
 			// level/format-configured handler as the slog default, so this passes
 			// the same logger explicitly rather than relying on the implicit
 			// global fallback.
-			count, err := db.Rehydrate(ctx, core.WorkspaceStorageRoot(ws.RootPath), ws.DB, db.WithLogger(slog.Default()))
+			count, skipped, err := db.RehydrateWithSkipped(ctx, core.WorkspaceStorageRoot(ws.RootPath), ws.DB, db.WithLogger(slog.Default()))
 			if err != nil {
 				return fmt.Errorf("sync: %w", err)
+			}
+			if outputFormat == "json" {
+				if err := json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{
+					"indexed": count, "skipped": skipped, "skipped_count": len(skipped),
+				}); err != nil {
+					return fmt.Errorf("write output: %w", err)
+				}
+				return nil
 			}
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Indexed %d artifacts\n", count); err != nil {
 				return fmt.Errorf("write output: %w", err)
@@ -1034,6 +1058,8 @@ force the disposable cache to match the file-backed source of truth.`,
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&outputFormat, "format", "text", "output format: text or json")
+	return cmd
 }
 
 // serveMCPStdio is a test seam for the stdio transport.

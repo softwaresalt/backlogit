@@ -75,6 +75,7 @@ stash follow-up work for later planning.
 * [backlogit query](backlogit_query.md)	 - Execute a read-only SQL query against the index
 * [backlogit queue](backlogit_queue.md)	 - Manage the work queue
 * [backlogit reconcile](backlogit_reconcile.md)	 - Reconcile archived items by correcting their lifecycle status
+* [backlogit schema](backlogit_schema.md)	 - Inspect workspace and artifact schema contracts
 * [backlogit search](backlogit_search.md)	 - Full-text search across artifacts
 * [backlogit shipment](backlogit_shipment.md)	 - Manage shipment work groups
 * [backlogit soundness](backlogit_soundness.md)	 - Lint plans and work items for decomposition soundness

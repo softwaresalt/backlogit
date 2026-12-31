@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://backlogit.dev/schemas/artifact/1.schema.json",
+  "title": "Backlogit artifact schema 1",
+  "description": "The legacy work-item frontmatter layout, including an optional schema 1 stamp. The stamp is omitted on historical records and must not be null when present. Other top-level fields remain extensible.",
+  "type": "object",
+  "required": ["id", "title", "status", "artifact_type"],
+  "additionalProperties": true,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "status": {
+      "type": "string",
+      "enum": [
+        "queued", "active", "blocked", "review", "done", "accepted",
+        "rejected", "archived", "shipped", "abandoned"
+      ]
+    },
+    "artifact_type": { "type": "string", "minLength": 1 },
+    "artifact_schema": {
+      "description": "Omission means schema 1. A present stamp identifies this layout as 1; explicit null is invalid.",
+      "type": "integer",
+      "minimum": 1,
+      "const": 1
+    },
+    "parent_id": { "type": "string" },
+    "sprint": { "type": "string" },
+    "priority": { "type": "string" },
+    "description": { "type": "string" },
+    "assigned_to": { "type": "string" },
+    "owner": { "type": "string" },
+    "labels": { "type": "array", "items": { "type": "string" } },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "type": { "type": "string", "enum": ["blocks", "relates_to", "parent_of"] }
+            },
+            "additionalProperties": true
+          }
+        ]
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "target_id": { "type": "string" },
+          "link_type": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "references": { "type": "array", "items": { "type": "string" } },
+    "commit": { "type": "string" },
+    "archived_from": { "type": "string" },
+    "archived_status": { "type": "string" },
+    "custom_fields": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "shipment_reconciliation_idempotency_key": {
+          "description": "Governed shipment reconciliation stores its idempotency key in custom_fields.",
+          "type": "string"
+        }
+      }
+    },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" },
+    "level": { "type": "integer" },
+    "hierarchy_path": { "type": "string" },
+    "shipment_reconciliation_idempotency_key": {
+      "description": "Also recognized at the top level for legacy layout compatibility; governed writes store it in custom_fields.",
+      "type": "string"
+    },
+    "shipment_reconciliation_request_identity_digest": { "type": "string" },
+    "shipment_reconciliation_prepared_event": {
+      "description": "The governed reconciliation prepared event is stored as JSON-encoded text, not as an object.",
+      "type": "string"
+    },
+    "shipment_reconciliation_event_digest": { "type": "string" }
+  }
+}

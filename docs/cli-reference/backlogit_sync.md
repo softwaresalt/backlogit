@@ -18,7 +18,8 @@ Rebuild the backlogit SQLite cache from the Markdown and JSONL files in
 the workspace.
 
 Use this after making manual changes to .backlog or .backlogit files or when you want to
-force the disposable cache to match the file-backed source of truth.
+force the disposable cache to match the file-backed source of truth. JSON output
+includes skipped artifact paths and their count.
 
 ```text
 backlogit sync [flags]
@@ -28,13 +29,15 @@ backlogit sync [flags]
 
 ```text
   backlogit sync
+  backlogit sync --format json
   backlogit --cwd D:\Source\MyProject sync
 ```
 
 ### Options
 
 ```text
-  -h, --help   help for sync
+      --format string   output format: text or json (default "text")
+  -h, --help            help for sync
 ```
 
 ### Options inherited from parent commands

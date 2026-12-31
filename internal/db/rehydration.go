@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/softwaresalt/backlogit/internal/config"
 	"github.com/softwaresalt/backlogit/internal/events"
 	"github.com/softwaresalt/backlogit/internal/gateevidence"
 	"github.com/softwaresalt/backlogit/internal/models"
@@ -87,8 +88,8 @@ func warnOnDuplicateSourceIDs(logger *slog.Logger, idToPaths map[string][]string
 }
 
 // Rehydrate walks the workspace directory tree and rebuilds the SQLite index
-// from the Markdown source files. Files that fail to parse are skipped with a
-// debug log entry. Returns the number of artifacts successfully indexed.
+// from the Markdown artifact files. Unparseable artifact candidates are skipped
+// and warned about in aggregate. Returns the number of artifacts indexed.
 //
 // The rebuild is split into three phases to reduce write-lock hold time:
 //
@@ -105,6 +106,24 @@ func warnOnDuplicateSourceIDs(logger *slog.Logger, idToPaths map[string][]string
 // or partially populated. This is acceptable because backlogit.db is an
 // ephemeral cache that can be rebuilt at any time.
 func Rehydrate(ctx context.Context, workspacePath string, db *sql.DB, opts ...RehydrateOption) (int, error) {
+	return rehydrate(ctx, workspacePath, db, nil, opts...)
+}
+
+// RehydrateWithSkipped rebuilds the index and reports workspace-relative paths
+// of unparseable artifact candidates, including when none were skipped.
+func RehydrateWithSkipped(ctx context.Context, workspacePath string, db *sql.DB, opts ...RehydrateOption) (int, []string, error) {
+	skipped := []string{}
+	count, err := rehydrate(ctx, workspacePath, db, &skipped, opts...)
+	return count, skipped, err
+}
+
+// SkippedArtifactPaths reports workspace-relative paths of unparseable artifact
+// candidates without modifying the index. The returned slice is always non-nil.
+func SkippedArtifactPaths(workspacePath string) ([]string, error) {
+	return scanArtifactFiles(workspacePath, slog.Default(), nil)
+}
+
+func rehydrate(ctx context.Context, workspacePath string, db *sql.DB, skippedPaths *[]string, opts ...RehydrateOption) (int, error) {
 	logger := newRehydrateConfig(opts...).logger
 	harvestedStash := make(map[string]StashRecord)
 
@@ -116,35 +135,22 @@ func Rehydrate(ctx context.Context, workspacePath string, db *sql.DB, opts ...Re
 	// clear+rebuild work below or the PK-keyed upsert that collapses duplicates
 	// to a single indexed row.
 	idToPaths := make(map[string][]string)
-	if walkErr := filepath.WalkDir(workspacePath, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			logger.Debug("walk error, skipping", "path", path, "error", walkErr)
-			return nil
-		}
-		if d.IsDir() || filepath.Ext(path) != ".md" {
-			return nil
-		}
-		if strings.EqualFold(filepath.Base(path), ".stash.md") {
-			return nil
-		}
-
-		artifact, parseErr := parseMarkdownArtifact(path)
-		if parseErr != nil {
-			logger.Debug("skipping unparseable file", "path", path, "error", parseErr)
-			return nil
-		}
-		if artifact == nil {
-			return nil
-		}
-
+	skipped, err := scanArtifactFiles(workspacePath, logger, func(path string, artifact *models.Artifact) {
 		collected = append(collected, collectedArtifact{artifact: artifact})
 		idToPaths[artifact.ID] = append(idToPaths[artifact.ID], path)
 		if record, ok := stashRecordFromArtifact(artifact); ok {
 			harvestedStash[record.ID] = record
 		}
-		return nil
-	}); walkErr != nil {
-		return 0, fmt.Errorf("rehydrate walk: %w", walkErr)
+	})
+	if err != nil {
+		return 0, err
+	}
+	if skippedPaths != nil {
+		*skippedPaths = skipped
+	}
+
+	if len(skipped) > 0 {
+		logger.Warn("rehydrate: skipped artifact files", "skipped_count", len(skipped), "paths", skipped)
 	}
 
 	// 066.004-T: Emit exactly one warning per duplicated source ID before any
@@ -280,6 +286,71 @@ func Rehydrate(ctx context.Context, workspacePath string, db *sql.DB, opts ...Re
 	return count, nil
 }
 
+func scanArtifactFiles(workspacePath string, logger *slog.Logger, visit func(string, *models.Artifact)) ([]string, error) {
+	skipped := []string{}
+	registry, err := config.LoadRegistry(workspacePath)
+	if err != nil {
+		return skipped, fmt.Errorf("rehydrate artifact registry: %w", err)
+	}
+	_, registryStatErr := os.Stat(filepath.Join(workspacePath, "registry.yaml"))
+	if registryStatErr != nil && !os.IsNotExist(registryStatErr) {
+		return skipped, fmt.Errorf("rehydrate stat artifact registry: %w", registryStatErr)
+	}
+	legacyTasks := os.IsNotExist(registryStatErr)
+
+	if walkErr := filepath.WalkDir(workspacePath, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			logger.Debug("walk error, skipping", "path", path, "error", walkErr)
+			return nil
+		}
+		if d.IsDir() || filepath.Ext(path) != ".md" {
+			return nil
+		}
+		relPath, relErr := filepath.Rel(workspacePath, path)
+		if relErr != nil {
+			return fmt.Errorf("relative artifact path %s: %w", path, relErr)
+		}
+		relPath = filepath.ToSlash(relPath)
+		candidate := ClassifyArtifactFile(relPath, registry)
+		// Older workspaces without a registry historically indexed valid files
+		// under tasks/. Preserve that compatibility without counting that
+		// directory as an artifact-skip source.
+		if !candidate && (!legacyTasks || !artifactPathWithin(relPath, "tasks") || artifactFileExcluded(relPath)) {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if candidate {
+				skipped = append(skipped, relPath)
+			}
+			return nil
+		}
+
+		artifact, parseErr := parseMarkdownArtifact(path)
+		if parseErr != nil {
+			if candidate {
+				skipped = append(skipped, relPath)
+			} else {
+				logger.Debug("skipping unparseable legacy task file", "path", relPath, "error", parseErr)
+			}
+			return nil
+		}
+		if artifact == nil {
+			if candidate {
+				skipped = append(skipped, relPath)
+			}
+			return nil
+		}
+		if visit != nil {
+			visit(path, artifact)
+		}
+		return nil
+	}); walkErr != nil {
+		return skipped, fmt.Errorf("rehydrate walk: %w", walkErr)
+	}
+	sort.Strings(skipped)
+	return skipped, nil
+}
+
 // parseMarkdownArtifact reads a Markdown file and extracts the artifact using
 // the models layer directly, avoiding an import of the parser package (which
 // would create an import cycle through core).
@@ -288,21 +359,26 @@ func parseMarkdownArtifact(path string) (*models.Artifact, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
+	_, artifact, err := parseMarkdownArtifactData(path, data)
+	return artifact, err
+}
 
+func parseMarkdownArtifactData(path string, data []byte) (string, *models.Artifact, error) {
 	fm, body, err := models.ParseFrontmatter(string(data))
 	if err != nil {
-		return nil, fmt.Errorf("parse frontmatter %s: %w", path, err)
+		return "", nil, fmt.Errorf("parse frontmatter %s: %w", path, err)
 	}
 	if fm == nil {
-		return nil, nil
+		return "", nil, nil
 	}
 
+	id, _ := fm["id"].(string)
 	artifact, err := models.ArtifactFromFrontmatter(fm, body)
 	if err != nil {
-		return nil, fmt.Errorf("artifact from frontmatter %s: %w", path, err)
+		return id, nil, fmt.Errorf("artifact from frontmatter %s: %w", path, err)
 	}
 
-	return artifact, nil
+	return id, artifact, nil
 }
 
 func upsertDependencyTx(ctx context.Context, tx *sql.Tx, itemID, dependsOn, depType string) error {

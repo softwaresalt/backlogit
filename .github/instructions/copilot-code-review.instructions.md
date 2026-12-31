@@ -41,6 +41,17 @@ Always report a concrete correctness, security, or data-loss defect, even when a
 review persona, gate, or policy might also cover it. A finding in this list is never
 a "nit."
 
+## Filesystem threat model
+
+The tools run on an individual developer's machine or devbox. The operator's threat
+model is:
+
+> I think we've already determined in previous reviews that symlink concerns are not high on the list because of the environment in which these tools run.  Individual developer working on local machine or devbox is not highly vulnerable to symlink issues.
+
+Use simple symlink and junction refusal on the storage root and paths read underneath
+it. Do not harden against TOCTOU swap races or treat such findings as blocking without
+a concrete threat. Never relax path traversal rejection.
+
 ## De-prioritize what the harness already enforces
 
 This repository runs an automated agent harness that already enforces the concerns

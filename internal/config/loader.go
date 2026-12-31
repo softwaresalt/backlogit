@@ -157,6 +157,11 @@ func LoadRegistry(workspacePath string) (*RegistryConfig, error) {
 		}
 		return nil, fmt.Errorf("read registry: %w", err)
 	}
+	return ParseRegistry(data)
+}
+
+// ParseRegistry decodes and validates registry.yaml data.
+func ParseRegistry(data []byte) (*RegistryConfig, error) {
 	var reg RegistryConfig
 	if err := yaml.Unmarshal(data, &reg); err != nil {
 		return nil, fmt.Errorf("parse registry: %w", err)

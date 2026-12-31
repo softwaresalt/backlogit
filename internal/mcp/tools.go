@@ -21,6 +21,7 @@ import (
 	"github.com/softwaresalt/backlogit/internal/events"
 	"github.com/softwaresalt/backlogit/internal/models"
 	"github.com/softwaresalt/backlogit/internal/parser"
+	"github.com/softwaresalt/backlogit/internal/schemacontract"
 	"github.com/softwaresalt/backlogit/internal/telemetry"
 )
 
@@ -122,7 +123,7 @@ func (s *Server) RegisterTools() {
 	)
 	s.addTool(
 		mcplib.NewTool("backlogit_sync_index",
-			mcplib.WithDescription("Rehydrate the SQLite index from Markdown source files"),
+			mcplib.WithDescription("Rehydrate the SQLite index from Markdown source files and report skipped artifact paths and their count"),
 		),
 		s.handleSyncIndex,
 	)
@@ -648,7 +649,7 @@ func (s *Server) RegisterTools() {
 	)
 	s.addTool(
 		mcplib.NewTool("backlogit_merge_sync",
-			mcplib.WithDescription("Perform an incremental sync of the .backlogit workspace cache. Computes a diff against the in-memory manifest and applies targeted upserts/deletes. Falls back to full rehydration when the delta exceeds the threshold."),
+			mcplib.WithDescription("Perform an incremental sync of the .backlogit workspace cache. Computes a diff against the in-memory manifest and applies targeted upserts/deletes. Falls back to full rehydration when the delta exceeds the threshold. Reports skipped artifact paths and their count."),
 			mcplib.WithBoolean("dry_run", mcplib.Description("When true, compute and return the diff without modifying the database")),
 		),
 		s.handleMergeSync,
@@ -673,9 +674,45 @@ func (s *Server) RegisterTools() {
 		),
 		s.handleGetVersion,
 	)
+	s.addTool(
+		mcplib.NewTool("backlogit_schema_show",
+			mcplib.WithDescription("Show the producer and workspace artifact schema contract without opening the workspace for mutation; reports newer workspace requirements without refusing them."),
+			mcplib.WithReadOnlyHintAnnotation(true),
+			mcplib.WithDestructiveHintAnnotation(false),
+			mcplib.WithIdempotentHintAnnotation(true),
+			mcplib.WithOpenWorldHintAnnotation(false),
+		),
+		s.handleSchemaShow,
+	)
+	s.addTool(
+		mcplib.NewTool("backlogit_schema_verify",
+			mcplib.WithDescription("Verify workspace and artifact schema contracts without opening SQLite or writing files; returns findings as a normal result even when errors are found."),
+			mcplib.WithReadOnlyHintAnnotation(true),
+			mcplib.WithDestructiveHintAnnotation(false),
+			mcplib.WithIdempotentHintAnnotation(true),
+			mcplib.WithOpenWorldHintAnnotation(false),
+		),
+		s.handleSchemaVerify,
+	)
 	s.registerHookTools()
 	s.registerDocsTools()
 	s.registerReconcileTools()
+}
+
+func (s *Server) handleSchemaShow(_ context.Context, _ mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+	contract, err := schemacontract.BuildContract(s.RootPath)
+	if err != nil {
+		return InternalError(fmt.Sprintf("show schema contract: %v", err)), nil
+	}
+	return toolResultJSON(contract)
+}
+
+func (s *Server) handleSchemaVerify(ctx context.Context, _ mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+	report, err := schemacontract.Verify(ctx, s.RootPath)
+	if err != nil {
+		return InternalError(fmt.Sprintf("verify schema contract: %v", err)), nil
+	}
+	return toolResultJSON(report)
 }
 
 func (s *Server) handleListItems(ctx context.Context, request mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
@@ -1203,11 +1240,11 @@ func (s *Server) handleSyncIndex(ctx context.Context, _ mcplib.CallToolRequest) 
 	if _, migrateErr := core.MigrateDBOnlyLinksBeforeRehydrate(ctx, s.Workspace); migrateErr != nil {
 		return InternalError(migrateErr.Error()), nil
 	}
-	count, err := db.Rehydrate(ctx, core.WorkspaceStorageRoot(s.Workspace.RootPath), s.Workspace.DB)
+	count, skipped, err := db.RehydrateWithSkipped(ctx, core.WorkspaceStorageRoot(s.Workspace.RootPath), s.Workspace.DB)
 	if err != nil {
 		return InternalError(fmt.Sprintf("sync index: %v", err)), nil
 	}
-	return toolResultJSON(map[string]any{"indexed": count})
+	return toolResultJSON(map[string]any{"indexed": count, "skipped": skipped, "skipped_count": len(skipped)})
 }
 
 func (s *Server) handleMergeSync(ctx context.Context, request mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {

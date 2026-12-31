@@ -4,16 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"time"
-
 	"errors"
 	"fmt"
-	"github.com/softwaresalt/backlogit/internal/models"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 
 	blErrors "github.com/softwaresalt/backlogit/internal/errors"
+	"github.com/softwaresalt/backlogit/internal/models"
 )
 
 // mergeSyncFallbackThreshold is the maximum number of changed files before
@@ -55,6 +55,10 @@ type MergeSyncResult struct {
 	DryRun bool `json:"dry_run"`
 	// FallbackReason explains why the fallback was triggered when FallbackUsed is true.
 	FallbackReason string `json:"fallback_reason,omitempty"`
+	// Skipped holds workspace-relative paths of unparseable artifact candidates.
+	Skipped []string `json:"skipped"`
+	// SkippedCount is the number of unparseable artifact candidates.
+	SkippedCount int `json:"skipped_count"`
 }
 
 // MergeSync performs an incremental sync of the .backlogit workspace cache.
@@ -84,9 +88,10 @@ func MergeSync(
 
 	var result MergeSyncResult
 	result.DryRun = dryRun
+	result.Skipped = []string{}
 
 	// Step 1: Build current manifest from the filesystem.
-	current, err := BuildManifest(workspacePath)
+	current, skipped, err := buildManifest(workspacePath)
 	if err != nil {
 		return result, manifest, fmt.Errorf("merge sync: build manifest: %w", err)
 	}
@@ -96,34 +101,43 @@ func MergeSync(
 
 	// Step 3: Fall back to full rehydrate when the delta exceeds the threshold.
 	fallback, reason := ShouldFallback(diff, len(manifest), mergeSyncFallbackThreshold)
-	if fallback {
-		// A dry run must never write to the database. Report that a fallback
-		// would be used, along with the computed diff, without performing the
-		// rehydrate (which clears and repopulates every table).
-		if dryRun {
-			result.FallbackUsed = true
-			result.FallbackReason = reason
-			result.Added = artifactSyncEntries(diff.Added)
-			result.Changed = artifactSyncEntries(diff.Changed)
-			result.Deleted = artifactSyncEntries(diff.Deleted)
-			result.Relocated = relocationSyncEntries(diff.Relocated)
-			return result, current, nil
-		}
+	if fallback && !dryRun {
 		log.Info("falling back to full rehydrate", "reason", reason)
-		_, newManifest, rehydrateErr := RehydrateWithManifest(ctx, workspacePath, database)
+		_, skipped, rehydrateErr := RehydrateWithSkipped(ctx, workspacePath, database)
 		if rehydrateErr != nil {
 			return result, manifest, fmt.Errorf("merge sync: fallback rehydrate: %w", rehydrateErr)
 		}
+		newManifest, manifestErr := BuildManifest(workspacePath)
+		if manifestErr != nil {
+			return result, manifest, fmt.Errorf("merge sync: build manifest after rehydration: %w", manifestErr)
+		}
+		result.Skipped = skipped
+		result.SkippedCount = len(skipped)
 		result.FallbackUsed = true
 		result.FallbackReason = reason
 		return result, newManifest, nil
+	}
+
+	result.Skipped = skipped
+	result.SkippedCount = len(result.Skipped)
+	removedArtifacts := artifactRemovals(diff, manifest, current, result.Skipped)
+
+	// A dry-run fallback reports the diff without clearing or repopulating the database.
+	if fallback {
+		result.FallbackUsed = true
+		result.FallbackReason = reason
+		result.Added = artifactSyncEntries(diff.Added)
+		result.Changed = artifactSyncEntries(diff.Changed)
+		result.Deleted = artifactSyncEntries(removedArtifacts)
+		result.Relocated = relocationSyncEntries(diff.Relocated)
+		return result, current, nil
 	}
 
 	// Step 4: Dry run — report the diff without writing to the database.
 	if dryRun {
 		result.Added = artifactSyncEntries(diff.Added)
 		result.Changed = artifactSyncEntries(diff.Changed)
-		result.Deleted = artifactSyncEntries(diff.Deleted)
+		result.Deleted = artifactSyncEntries(removedArtifacts)
 		result.Relocated = relocationSyncEntries(diff.Relocated)
 		return result, current, nil
 	}
@@ -135,6 +149,18 @@ func MergeSync(
 	for _, r := range diff.Relocated {
 		upsertTargets = append(upsertTargets, r.Entry)
 	}
+	alreadyTargeted := make(map[string]bool, len(upsertTargets))
+	for _, entry := range upsertTargets {
+		alreadyTargeted[entry.RelPath] = true
+	}
+	for _, entry := range survivingArtifactSources(diff, manifest, current, result.Skipped) {
+		if !alreadyTargeted[entry.RelPath] {
+			upsertTargets = append(upsertTargets, entry)
+		}
+	}
+	sort.Slice(upsertTargets, func(i, j int) bool {
+		return artifactPathWalkLess(upsertTargets[i].RelPath, upsertTargets[j].RelPath)
+	})
 
 	// failedPaths accumulates RelPath values for artifacts that failed to parse
 	// or upsert. After the transaction, their prior manifest entries are restored
@@ -242,10 +268,7 @@ func MergeSync(
 	// in result.Deleted. Failed deletes restore the prior manifest entry so the deletion is
 	// retried on the next MergeSync call.
 	var successfulDeletes []FileEntry
-	for _, entry := range diff.Deleted {
-		if entry.Kind != FileKindArtifact || entry.ItemID == "" {
-			continue
-		}
+	for _, entry := range removedArtifacts {
 		if delErr := DeleteItemCascade(ctx, database, entry.ItemID); delErr != nil {
 			// Tolerate ErrNotFound — item may already be absent from the index.
 			if !errors.Is(delErr, blErrors.ErrNotFound) {
@@ -339,12 +362,111 @@ func MergeSync(
 	return result, current, nil
 }
 
+// survivingArtifactSources refreshes the last valid current source for an ID
+// whose sources changed. Full rehydration walks paths in filepath.WalkDir order,
+// so the last valid source is the indexed winner, even when it is unchanged.
+func survivingArtifactSources(diff DiffResult, manifest, current map[string]FileEntry, skipped []string) []FileEntry {
+	skippedPaths := make(map[string]bool, len(skipped))
+	for _, path := range skipped {
+		skippedPaths[path] = true
+	}
+	affected := make(map[string]bool)
+	add := func(entry FileEntry) {
+		if entry.Kind == FileKindArtifact && entry.ItemID != "" {
+			affected[entry.ItemID] = true
+		}
+	}
+	for _, entry := range diff.Added {
+		add(entry)
+	}
+	for _, old := range diff.Deleted {
+		add(old)
+	}
+	for _, relocation := range diff.Relocated {
+		if relocation.ItemID != "" {
+			affected[relocation.ItemID] = true
+		}
+		add(manifest[relocation.OldPath])
+		add(relocation.Entry)
+	}
+	for _, entry := range diff.Changed {
+		add(entry)
+		// An in-place invalidation can retain its ID in the manifest while
+		// failing artifact validation; it still affects the prior winner.
+		add(manifest[entry.RelPath])
+	}
+	for _, path := range skipped {
+		add(manifest[path])
+		add(current[path])
+	}
+	winners := make(map[string]FileEntry)
+	for _, entry := range current {
+		if !affected[entry.ItemID] || entry.Kind != FileKindArtifact || entry.ItemID == "" || skippedPaths[entry.RelPath] {
+			continue
+		}
+		if winner, ok := winners[entry.ItemID]; !ok || artifactPathWalkLess(winner.RelPath, entry.RelPath) {
+			winners[entry.ItemID] = entry
+		}
+	}
+	var sources []FileEntry
+	for _, entry := range winners {
+		sources = append(sources, entry)
+	}
+	return sources
+}
+
+// artifactPathWalkLess compares workspace-relative paths in filepath.WalkDir
+// order: sibling names are lexical, and a directory's subtree precedes its next
+// sibling. Comparing whole paths would order queue/a.md before queue/a/x.md.
+func artifactPathWalkLess(left, right string) bool {
+	leftParts := strings.Split(filepath.ToSlash(left), "/")
+	rightParts := strings.Split(filepath.ToSlash(right), "/")
+	for i := 0; i < len(leftParts) && i < len(rightParts); i++ {
+		if leftParts[i] != rightParts[i] {
+			return leftParts[i] < rightParts[i]
+		}
+	}
+	return len(leftParts) < len(rightParts)
+}
+
+// artifactRemovals includes old artifact IDs lost to routing or frontmatter
+// transitions as well as physically deleted artifacts. An ID still claimed by
+// another successfully validated current artifact must not be removed from the shared index.
+func artifactRemovals(diff DiffResult, manifest, current map[string]FileEntry, skipped []string) []FileEntry {
+	var removals []FileEntry
+	skippedPaths := make(map[string]bool, len(skipped))
+	for _, path := range skipped {
+		skippedPaths[path] = true
+	}
+	currentIDs := make(map[string]bool)
+	for _, entry := range current {
+		if entry.Kind == FileKindArtifact && entry.ItemID != "" && !skippedPaths[entry.RelPath] {
+			currentIDs[entry.ItemID] = true
+		}
+	}
+	add := func(entry FileEntry) {
+		if entry.Kind == FileKindArtifact && entry.ItemID != "" && !currentIDs[entry.ItemID] {
+			removals = append(removals, entry)
+			currentIDs[entry.ItemID] = true
+		}
+	}
+	for _, entry := range diff.Deleted {
+		add(entry)
+	}
+	for _, entry := range diff.Changed {
+		if previous, ok := manifest[entry.RelPath]; ok && (entry.Kind != FileKindArtifact || entry.ItemID != previous.ItemID) {
+			add(previous)
+		}
+	}
+	return removals
+}
+
 // artifactSyncEntries converts a slice of FileEntry values to SyncEntry values,
 // filtering out entries without an ItemID (non-artifact files).
 func artifactSyncEntries(entries []FileEntry) []SyncEntry {
 	out := make([]SyncEntry, 0, len(entries))
 	for _, e := range entries {
-		if e.ItemID == "" {
+		if e.Kind != FileKindArtifact || e.ItemID == "" {
 			continue
 		}
 		out = append(out, SyncEntry{ID: e.ItemID, Path: e.RelPath})

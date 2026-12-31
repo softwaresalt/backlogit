@@ -66,7 +66,7 @@ artifacts:
   - path: ".gsd/backlog-registry.yaml"
     primitive: 9
     template: "templates/backlog/registries/backlogit.registry.yaml"
-    checksum: "66c396c7cc2819bea977a53851155f0626e8f80cc0bac2995845a5004a5a367f"
+    checksum: "61eabe9285389078cc0f9a937530714e49c602cac7aaeac5c7d5a68b92c74796"
     drift_allowed: true
     drift_reason: "2026-09-27 tune review: added CLI-only reconcile_shipped operation (registry parity verified); staged render not adopted because it drops ~200 workspace-specific lines."
   - path: ".github/instructions/backlogit.instructions.md"
@@ -395,7 +395,7 @@ artifacts:
   - path: ".github/instructions/copilot-code-review.instructions.md"
     primitive: 7
     template: "templates/instructions/copilot-code-review.instructions.md.tmpl"
-    checksum: "293dc7102d54f4f4b60b1f1b2ab6445d27dd4850850a212c44d055952fca12e9"
+    checksum: "82ebea6be8c5bc7d17ef5af1568f0780248927c6efdb4cd138b285b33132a023"
     note: "GitHub Copilot code-review focus instruction; installed 2026-08-30 (adversarial-verification pass) because this workspace is GitHub-hosted (origin -> github.com/softwaresalt/backlogit) and verify-harness requires the focus surface. Rendered byte-identically from the 1.5.0 template with PROJECT_NAME=backlogit and a Go/backlogit-specific HARNESS_ENFORCED_SUMMARY; applyTo '**' and excludeAgent 'cloud-agent' preserved. Complements — does not replace — the hand-authored .github/copilot-review-instructions.md. Base-branch activated: takes effect for code review only after merge. Checksum is EOL-normalized (LF), matching this manifest's convention. 073-DL E5: the HARNESS_ENFORCED_SUMMARY render input and this rendered consumer were migrated together to the governed `go test -timeout=30m ./...` budget."
   - path: ".github/instructions/coding-discipline.instructions.md"
     primitive: 5
@@ -473,8 +473,8 @@ artifacts:
   - path: "scripts/ci-topology-check.sh"
     primitive: 6
     template: "templates/ci/ci-topology-check.sh.tmpl"
-    checksum: "6d3f8b970cd8bee66f3d75e9bd4f33a5327b5c4831ee7ef67d756199634a7a5f"
-    note: "Installed 2026-08-31 (1.5.0 merge-install gap pass). Gate C ambient CI backstop entrypoint. Invoked by the additive topology-check job appended to the hand-written .github/workflows/ci.yml; that workflow is NOT a managed artifact and was edited additively (no needs:, not gated on the changes filter, continue-on-error driven by the PIPELINE_TOPOLOGY_GATE_REQUIRED repo variable so the gate is advisory until an operator opts in)."
+    checksum: "911a8c662c5b8fac11c45eaa89090e8a31637341801f16086fd1bfd364b21979"
+    note: "Installed 2026-08-31 (1.5.0 merge-install gap pass). Gate C ambient CI backstop entrypoint. Originally invoked by the additive topology-check job in the hand-written .github/workflows/ci.yml (no needs:, not gated on the changes filter, continue-on-error driven by PIPELINE_TOPOLOGY_GATE_REQUIRED). 225-S: calls gsd gate pipeline-topology and records the hand-written workflow checksum separately without changing the advisory switch."
   - path: "scripts/deploy-harness.ps1"
     primitive: 6
     template: "workspace-owned legacy deploy script"
@@ -563,6 +563,66 @@ artifacts:
     primitive: 1
     template: "workspace-owned trusted source checkout"
     checksum: "395f35903b54a40b6135b0128ec7fb4cea0c88237da1a85f5e5abf0fb069c3b6"
+  - path: "internal/db/artifact_schema_b01_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "b0ebddbebf178b937fa891103684ba561655cc1442b681f70db601967524edae"
+    note: "225-S / 224-F / 224.001-T (B01). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A01_' ./internal/db (exit 1; 2 expected assertion failures: missing artifact_scan.go classifier and no WARN/skip paths for bad YAML, missing frontmatter, or invalid routed artifact)."
+  - path: "internal/cli/artifact_schema_b03_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "0c07393fb83866353dc7fecf82e41e1fb44fe68d080fa136c8d770a28ce4b777"
+    note: "225-S / 224-F / 224.003-T (B03). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A03_' ./internal/cli (exit 1; 3 expected assertion failures: missing schemacontract/show.go builder; schema show is unregistered on newer and legacy workspaces)."
+  - path: "internal/schemacontract/artifact_schema_b09_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "0e5c69a0776679e4d9bcd7337f5eab8a74e7c2f238d19e599e1f710d1e89125f"
+    note: "225-S / 224-F / 224.009-T (B09). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A09_' ./internal/schemacontract (exit 1; 3 expected assertion failures: missing schemas/artifact/1.schema.json and internal/schemacontract/testdata/artifact-1.json). harness-surface:none is not a harness-exempt label; scaffolded as directed."
+  - path: "internal/cli/artifact_schema_b02_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "3cbd50bfaaf642c771270af89c5fc5a1b991f47b65fadee21312d7e0414538c0"
+    note: "225-S / 224-F / 224.002-T (B02). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A02_' ./internal/cli ./internal/mcp ./internal/db (exit 1; 3 top-level tests fail, including both CLI fixture cases: sync does not accept --format json). No production stub."
+  - path: "internal/db/artifact_schema_b02_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "43e6afb2c333e7767d61b03f3278bc4dc1f45338000ff8b0783fbe73f1a6f33a"
+    note: "225-S / 224-F / 224.002-T (B02). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A02_' ./internal/cli ./internal/mcp ./internal/db (exit 1; merge sync omits skipped and skipped_count in both empty and invalid fixture cases, including dry_run=true and false). No production stub."
+  - path: "internal/mcp/artifact_schema_b02_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "a1f1aa9da47c5f208b8b2ac7970d7d8f02a2d30f191ea4ae54c27c436e221ee3"
+    note: "225-S / 224-F / 224.002-T (B02). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A02_' ./internal/cli ./internal/mcp ./internal/db (exit 1; sync_index and merge_sync omit skipped and skipped_count in both fixture cases; merge_sync checked dry_run=true and false). No production stub."
+  - path: "internal/mcp/artifact_schema_b04_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "2f3ffc0d096e6c198335c472d821f1da080caa21124ec7cf8eaf90da0140657a"
+    note: "225-S / 224-F / 224.004-T (B04). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A04_' ./internal/mcp (exit 1; 3 top-level tests fail: registration/read-only admission, legacy and newer CLI/MCP parity, and absent schema_show registry row). Registry was not edited in the harness; its checksum is unchanged."
+  - path: "internal/schemacontract/artifact_schema_b05_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "879ee84444e257b9fdb82595cc4e0df2c58f8bb17593b3fa0c780ccc9d4e58a3"
+    note: "225-S / 224-F / 224.005-T (B05). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A05_' ./internal/schemacontract (exit 1; 3 source-shape assertion failures: Verify, report fields and Finding fields are absent from verify.go). No production stub; declaration is reserved for implementation."
+  - path: "internal/schemacontract/artifact_schema_b06_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "7017a2242bd16825cc819e3f773d74beae124b00a90e30904dfa8d01c47ddccd"
+    note: "225-S / 224-F / 224.006-T (B06). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A06_' ./internal/schemacontract (exit 1; 3 expected failing tests: skipped artifact findings 0 instead of 3, active invalid sizing findings 0 instead of 6, and archived invalid sizing warnings 0 instead of 2; clean findings [] passes). No production stub or implementation."
+  - path: "internal/cli/artifact_schema_b07_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "15e3f21e0674a8607990469136bb03c7e2e914dcdb05dfd82b7f245c5df86111"
+    note: "225-S / 224-F / 224.007-T (B07). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A07_' ./internal/cli -v (exit 1; 3 top-level tests and 6 subtests failed, not vacuous: missing schema verify produces unknown flag --format; clean/warnings and operational failures return generic 1 instead of 0/2, and error findings return generic 1 without the JSON report). No production stub or implementation."
+  - path: "internal/mcp/artifact_schema_b08_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "3a3a2b6090f89b398a2c1ced9075a2176b24883fd863496acbc735db96bda3d3"
+    note: "225-S / 224-F / 224.008-T (B08). Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A08_' ./internal/mcp -v (exit 1; 3 top-level tests and 6 subtests failed, not vacuous: tool unregistered, admission mutating instead of read_only, registry row absent; clean, warning, error-finding, newer-workspace, and operational failure scenarios reached the missing registration). No production stub or implementation."
+  - path: "internal/schemacontract/artifact_schema_b10_harness_test.go"
+    primitive: 1
+    template: "workspace-owned harness scaffold"
+    checksum: "02ecce060517e69003dab6c13f9960b635f7224c46af36724b39c76d3146dc72"
+    note: "225-S / 224-F / 224.010-T (B10), wave 6. Compilation: PASS: go test -run=^$ -count=1 ./... (exit 0). Red Phase: CONFIRMED: go test -count=1 -run '^TestU224A10_' ./internal/schemacontract -v (exit 1; 3 top-level assertion failures, not vacuous: missing docs/design-docs/artifact-schema-contract.md in docline/shape, finding-code/command-contract and upgrade/GSD prerequisite guards). No production stub or implementation; harness-surface:none is not an exemption."
 variables_used:
   # --- Added 2026-08-31 (1.5.0 merge-install gap pass) ---
   # Bindings required by the newly installed doc-review skill, the P-019 pre-push

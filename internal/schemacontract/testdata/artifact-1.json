@@ -1,0 +1,95 @@
+{
+  "valid": [
+    {
+      "id": "224.009-T",
+      "title": "Legacy unstamped task",
+      "status": "queued",
+      "artifact_type": "task"
+    },
+    {
+      "id": "225-S",
+      "title": "Legacy shipment with reconciliation evidence",
+      "status": "archived",
+      "artifact_type": "shipment",
+      "archived_from": "queue",
+      "archived_status": "shipped",
+      "custom_fields": {
+        "shipment_reconciliation_idempotency_key": "reconcile-225",
+        "unmodeled": { "keep": true }
+      },
+      "shipment_reconciliation_request_identity_digest": "request-digest",
+      "shipment_reconciliation_prepared_event": "{\"event_type\":\"shipment_reconciled_shipped\"}",
+      "shipment_reconciliation_event_digest": "event-digest"
+    },
+    {
+      "id": "224.009-T",
+      "title": "Unstamped artifact with modeled and extension fields",
+      "status": "active",
+      "artifact_type": "task",
+      "parent_id": "224-F",
+      "priority": "medium",
+      "labels": ["artifact-schema"],
+      "dependencies": ["224.008-T"],
+      "links": [{ "target_id": "224-F", "link_type": "related_to" }],
+      "references": ["docs/plans/example.md"],
+      "custom_fields": { "size": "M", "complexity": "medium" },
+      "created_at": "2026-12-24T22:34:05Z",
+      "updated_at": "2026-12-29T10:30:54Z",
+      "level": 2,
+      "hierarchy_path": "224.009",
+      "shipment_reconciliation_idempotency_key": "legacy-top-level-key",
+      "unmodeled_top_level": true
+    }
+  ],
+  "invalid": [
+    {
+      "id": "224.009-T",
+      "title": "Explicit null is not omission",
+      "status": "queued",
+      "artifact_type": "task",
+      "artifact_schema": null
+    },
+    {
+      "id": "224.009-T",
+      "title": "Zero is not positive",
+      "status": "queued",
+      "artifact_type": "task",
+      "artifact_schema": 0
+    },
+    {
+      "id": "224.009-T",
+      "title": "Negative stamp",
+      "status": "queued",
+      "artifact_type": "task",
+      "artifact_schema": -1
+    },
+    {
+      "id": "224.009-T",
+      "title": "String stamp",
+      "status": "queued",
+      "artifact_type": "task",
+      "artifact_schema": "1"
+    },
+    {
+      "id": "224.009-T",
+      "title": "Boolean stamp",
+      "status": "queued",
+      "artifact_type": "task",
+      "artifact_schema": true
+    },
+    {
+      "id": "224.009-T",
+      "title": "Fractional stamp",
+      "status": "queued",
+      "artifact_type": "task",
+      "artifact_schema": 1.5
+    },
+    {
+      "id": "224.009-T",
+      "title": "Object stamp",
+      "status": "queued",
+      "artifact_type": "task",
+      "artifact_schema": { "version": 1 }
+    }
+  ]
+}
