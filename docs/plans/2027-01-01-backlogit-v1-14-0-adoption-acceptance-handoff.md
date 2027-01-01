@@ -1,7 +1,7 @@
 ---
 title: "Backlogit v1.14.0 adoption acceptance: cross-workspace handoff"
 description: "Evidence, ownership, compatibility gaps, acceptance checks, and release ordering for GSD adoption of the published schema-1 Backlogit release."
-doc_type: guide
+doc_type: plan
 date: "2027-01-01"
 created_at: "2027-01-01T00:57:34Z"
 status: handoff-ready

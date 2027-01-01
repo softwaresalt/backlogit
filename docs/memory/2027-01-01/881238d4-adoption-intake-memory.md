@@ -32,8 +32,14 @@ at the assessment, commits the document with the stash change, and archives
   prerequisite entry `3358D040`, not a new implementation item.
 * Retain the external-consumer assessment at
   `docs/plans/2027-01-01-backlogit-v1-14-0-adoption-acceptance-handoff.md`.
-  Its content was not edited. Working-file SHA-256 before and after:
+  It was retained without edits at commit `fa1b3fb6`; its original
+  working-file SHA-256 was:
   `469adb0961aecd22fda7481e49d0ac4d78852511052d8d08e5cef9d4ecffe1e1`.
+  After Copilot review on PR #685 (comment `5118948904`), only the
+  frontmatter line changed from `doc_type: guide` to `doc_type: plan`, matching the
+  `docs/plans/**` taxonomy. No other assessment content changed. Corrected
+  working-file SHA-256:
+  `a9641e0269a3a9a6def93a514b28d8e488148063d9394960b315b5dc346e5098`.
 * Include the supplied operator disposition of
   `.backlogit/checkpoints/checkpoint-20261230-082402.json` unchanged:
   operator `softwaresalt`, active to abandoned, reason
@@ -94,9 +100,12 @@ implementation validation.
   bytes are preserved, with only `881238D4` appended.
 * Both shipment manifests, `226-S` and `227-S`, remain unchanged, including
   HOLD text, labels, members, and status.
-* Docs lint was not run: Stage's role prohibits running linters. There are
-  no executed lint results, and CI impact is not established. The external
-  assessment was not rewritten to satisfy local frontmatter conventions.
+* The Orchestrator ran `backlogit docs lint` on both the assessment and this
+  memory file at commit `fa1b3fb6`: valid, zero findings. CI was green for
+  that commit. Copilot separately identified the assessment's `doc_type`
+  taxonomy mismatch; only that frontmatter line was corrected. Stage did
+  not run linters. The Orchestrator will rerun docs lint on the new commit;
+  results for the corrected commit are not yet available.
 * No source/config/test edits, GSD writes, deletion, binary update, push,
   PR, merge, or shipment execution was performed.
 
@@ -110,5 +119,5 @@ Still open and separate: `3B97C4C5` before the `226-S` hold lifts, and
 
 Scratch copy `logs/gsd-verify` (151 MB, gitignored) remains untouched and
 awaits operator approval to delete. The Orchestrator owns the staging merge
-gate and any outstanding docs-lint validation; Stage must not push, open a
-PR, merge, or invoke Ship.
+gate and will rerun docs lint on the corrected commit. Stage must not push,
+reply on PR #685, resolve review threads, merge, or invoke Ship.
