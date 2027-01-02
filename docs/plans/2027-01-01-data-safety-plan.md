@@ -25,10 +25,13 @@ The operator said **"restructure 228-S"**, selecting:
 > test through Ship's normal path, as the 226-S tasks are planned. Remove
 > the two setup tasks PR #687 largely covered. Needs a new plan and review.
 
-This authorizes a new bounded planning/review operation after the previous
-circuit opened. It does not approve this plan, authorize implementation or
-claim, or waive a gate. No approval field is recorded. All bypass flags
-remain false. The old planning/review history is preserved at
+That initial instruction authorized a bounded planning/review operation,
+not implementation or claim. The later operator decision
+**"apply the restructure with both fixes"** accepts the final ADVISORY
+review result and authorizes this 22-task amendment and older-checkpoint
+disposition. It is not line-by-line reading of the plan or Ship authority.
+The final Plan Review records the ADVISORY authorization marker; no
+planning/review gate is waived or re-run. The old history is preserved at
 `docs/memory/2027-01-02/stage-228-superseded-plan.md` and in Git.
 It is not part of the live contract.
 
@@ -140,10 +143,19 @@ Linux Go is absent; the cross-compile/native-execution command avoids
 that prerequisite. Cross-compilation and binary execution have NOT been
 verified by Stage. Ship must use this exact command for harness RED,
 task GREEN and convergence, never native Windows's empty selector.
-The actual mounted tree is 9p/drvfs without metadata support.
-**OP2, a qualified workspace-contained POSIX fixture mount, is NOT
-performed**. The operator must separately authorize/provide it. Stage
-does not mount filesystems or change configuration. Without OP2, the
+At the Stage observation `2027-01-02T04:47:25Z`, the mounted tree was
+9p/drvfs and OP2 was not performed. **OP2 is now performed**:
+the operator mounted `logs/posix-fixtures.img`; Orchestrator verified at
+`2027-01-02T08:22:22Z` that the fixture folder is ext4, 0600/0400 modes
+read back correctly and directory fsync succeeds. Orchestrator separately
+verified a Linux core test binary runs from this workspace. Stage's
+read-only follow-up findmnt returned ext4; Stage did not repeat the mode,
+fsync or binary-execution tests.
+The loop mount is NOT persistent across WSL stop or Windows restart.
+Ship rechecks it before every native run with the exact findmnt guard.
+If missing/unqualified, halt and ask operator `softwaresalt` to restore it;
+Stage/Ship must not mount or alter/delete the image or fixtures.
+Without a currently qualified OP2 mount, the
 command blocks before compilation/RED; it never falls back to `/tmp`,
 skips assertions or accepts simulated native permission proof.
 There is one source branch/worktree. Binaries remain in ignored logs,
@@ -325,13 +337,27 @@ declaration or behavior slice, not retained as test-only work.
   receipt; OP1/PR687/v1.14.0 facts; active-client registration recipe; 47
   historical strict findings; separate 227-S sequencing; monitoring and
   rollback owner/window. Do not imply clean full audit.
-  The content gate requires explicit legacy source-only refusal with no
-  terminal metadata; never-created recovery for verified new-run intent
-  only; and verified-terminal-only orphan retirement, rejecting contrary
+  The formatting gate requires standalone canonical legacy source-only,
+  never-created and terminal-only orphan lines plus bounded forbidden-string
+  checks. It does NOT certify meaning or detect contradictory surrounding
   guidance. Date OP2's Stage absence to `2027-01-02T04:47:25Z`; separately
   require actual observed qualified-mount execution evidence when Ship
   eventually creates the runbook. Do not present that historical absence
   as an unconditional future status.
+  Machine string/standalone-line checks enforce formatting only: they
+  cannot judge meaning, recognize correct paraphrases or detect
+  contradictory surrounding prose. REQUIRED downstream acceptance:
+  a named human actually reads BOTH runbooks in the implementation PR
+  and records reviewer, PR URL, reviewed HEAD/file identity, UTC time and
+  decision before merge/release. Carry `human_runbook_review` as an
+  unsatisfied condition until that read; mechanical task completion and
+  the operator's current ADVISORY acceptance do not satisfy it.
+  This downstream PR condition does not require an early PR for the task
+  loop. Under `Observed execution evidence:`, require unique nonempty
+  Filesystem, Fixture root, Observed at UTC and Evidence reference lines.
+  The contained referenced documentation artifact must exist. A bare
+  heading, whitespace, malformed time, unqualified filesystem or
+  placeholder reference fails the mechanical command.
 * **U18:** three behavior functions prove a mixed moved/never-created
   rollback obtains truthful receipts without inventing destination
   identity; interruption after terminal receipt/array removal retries
@@ -629,7 +655,8 @@ all task statuses, contract census and dependencies.
   Declaration harnesses reference no missing symbol. Shared core package
   compiles all files; distinct test/helpers and instance fixtures prevent
   sibling compile/init contamination. U04/U18 use the registered same-tree
-  Linux runtime, blocked until qualified contained POSIX fixtures (OP2).
+  Linux runtime, with OP2 now performed but requalification required
+  before every native invocation.
 * **Step 4.5:** ordinary tests must be GREEN; exempt deltas are nonempty
   and limited to named new tests/evidence or docs. No source/config
   modification is permitted for either exemption.
@@ -650,9 +677,10 @@ reliable 44-hour agent task.
 
 * Linux Go is absent; U04 uses Windows Go cross-compilation and the
   registered same-tree Linux runtime. Cross-compile/execute remain
-  unverified. OP2 is not performed on the observed 9p/drvfs mount;
-  U04/U18 are blocked until the operator provides a qualified
-  workspace-contained fixture mount. No configuration authority is added.
+  unverified by Stage. OP2's ext4/mode/fsync and binary-run evidence is
+  operator/Orchestrator-provided, not Stage execution. A lost volatile
+  mount blocks U04/U18 until the operator restores it. No configuration
+  authority or right to alter the backing image/fixtures is added.
   Do not accept Windows no-tests output as verification.
 * New permission/copy bodies require genuine native runtime evidence and
   failure injection; AST alone is not security proof.
@@ -752,6 +780,14 @@ strict-audit residuals, real compaction status and structured unsatisfied
 conditions. Zero data-loss incidents and zero incorrect-root attachments
 are required; a failed guard or unresolved condition is BLOCKED, not
 absorbed merely because implementation merged.
+The implementation PR must retain a real named human review of BOTH
+runbooks with PR URL, reviewer, UTC timestamp, reviewed HEAD/file identity
+and decision. `human_runbook_review` remains unsatisfied until then and
+blocks merge/release; string matches never certify semantic safety.
+Keep the qualified-mount filesystem/root/time and traceable evidence
+reference under the execution-evidence heading. Preserve dated historical
+OP2 absence separately from fresh observations. The operator alone owns
+restoration of the nonpersistent loop mount after WSL/Windows restart.
 
 ## Open-Finding Resolution Map
 
@@ -899,11 +935,11 @@ Conservative merged reviewed counts: **0 P0, 0 P1, 2 P2**.
 * The 20-task session cap remains: ordinary work ends at wave 11, then
   separately confirmed same-cursor resumption precedes the two exemptions.
 
-### Final Gate Disposition
+### Initial Gate Disposition at 2027-01-02T05:41:40Z
 
-The ADVISORY is **not operator-approved**. No harvest, live task amendment,
-retirement, dependency rewrite, shipment assembly/change or Ship handoff
-occurs. There is no fourth review in this bounded operation.
+At that review time the ADVISORY was not operator-approved and no live
+amendment occurred. Those historical holds are superseded by the operator
+acceptance below, not by a fourth review.
 The exact corrected candidate projection is retained as planning text in
 `docs/memory/2027-01-02/stage-228-restructure-projection.md`.
 The prior review history remains in the superseded-plan memory snapshot.
@@ -916,3 +952,29 @@ and no reasoning-payload handoff is exposed:
 Operator halt remains in force; no alternate execution/review is invented.
 
 <!-- plan-review-attempt: 3 -->
+
+### Operator Acceptance and Authorized Amendment
+
+operator_authorization: approved
+operator_acceptance_context_utc: 2027-01-02T08:22:34.623Z
+operator: softwaresalt
+
+The operator replied **"apply the restructure with both fixes"** to:
+
+> That accepts the review result, has Stage apply the 22-task design with
+> those fixes, and closes its older checkpoint.
+
+This explicitly accepts the ADVISORY review result (R3-01/R3-02), permits
+the exact 22-task existing-ID amendment with both U17 fixes and authorizes
+disposition of the superseded Stage checkpoint. The operator has NOT
+read the plan line by line. No implementation, claim, Ship, source/test/
+config/harness/GSD mutation, push, PR or merge authority is inferred.
+No further plan-review attempt is performed; decision remains ADVISORY.
+
+The U17 command now checks standalone canonical safety lines as formatting
+only and requires nonempty traceable execution evidence under its heading.
+Its human semantic review condition is explicitly a before-merge/release
+implementation-PR requirement, not a machine-certified assertion.
+Orchestrator will rubber-duck the two fixes. OP2 is performed as recorded
+above; Ship must requalify it and defer lost-mount restoration to operator.
+Prior review-time live-census and OP2-absence statements are historical.

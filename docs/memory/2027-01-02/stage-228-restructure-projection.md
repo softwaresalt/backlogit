@@ -9,23 +9,30 @@ docline:
   date: '2027-01-02'
   created_at: '2027-01-02T05:41:40Z'
   agent: stage
-  status: halted-review
+  status: amendment-authorized
 ---
 
 ## Planning Snapshot
 
-This fenced text preserves the exact candidate projection, commands and
-governed-operation specification. It is not an executable skill, source
-implementation, approved plan or instruction to mutate backlog.
-The temporary projection was inspected only in read-only preview modes;
-its apply path was NEVER invoked. The final gate is unapproved ADVISORY.
-The DOCS correction made after final persona feedback is included and
-mechanically syntax-checked, not independently re-reviewed.
+This fenced text preserves the exact contract projection and governed
+operation specification. On 2027-01-02 the operator said
+**"apply the restructure with both fixes"**, accepting the final ADVISORY
+result and authorizing this 22-task amendment and older-checkpoint
+disposition. This is not line-by-line plan reading, implementation, claim
+or Ship authority. No further plan-review cycle is requested.
+The two U17 corrections require recorded human reading of both runbooks
+in the implementation PR and nonempty traceable execution evidence.
 
 Canonical plan: `docs/plans/2027-01-01-data-safety-plan.md`.
 Session record: `docs/memory/2027-01-02/stage-228-restructure.md`.
-No source/test/config/harness/GSD or live backlog change is authorized by
-this snapshot. The 27-task live manifest remains unchanged.
+No source/test/config/harness/GSD change is authorized. The fenced apply
+path uses only governed backlogit operations and refuses an unaccepted
+review record or unexpected live scope.
+Execution stopped at the first queued-to-rejected retirement transition.
+Task/body/edge updates and five manifest removals succeeded, but archive,
+reorder and parent/shipment updates did not. Do not rerun the whole apply
+path against its original-manifest guard; use the factual partial state in
+`stage-228-apply-restructure.md` and a newly authorized bounded continuation.
 
 ## Exact Projection Text
 
@@ -82,7 +89,7 @@ def cli(*args, get_json=False):
         raise RuntimeError(f"backlogit {args[0]} failed ({result.returncode}): {result.stderr} {result.stdout}")
     if get_json:
         return json.loads(result.stdout)
-    print("GOVERNED_OK:", " ".join(args[:3]), result.stdout.strip())
+    print("GOVERNED_OK:", " ".join(args[:3]), result.stdout.strip()[:240])
     return result.stdout
 
 
@@ -151,28 +158,52 @@ RECIPE_CHECK = (
     "if ($i -eq 2 -and [IO.Path]::GetFullPath($v[$i]) -ine $root) { exit 1 } } }; "
 )
 
-DOCS = (
-    "$ErrorActionPreference='Stop'; "
-    "$paths=@('docs/design-docs/legacy-queue-layout-recovery.md','docs/design-docs/workspace-mcp-inventory-repair.md'); "
-    "foreach ($p in $paths) { if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { exit 1 } }; "
-    "$a=Get-Content -Raw -LiteralPath $paths[0]; $b=Get-Content -Raw -LiteralPath $paths[1]; "
+CONTENT_CHECK = (
+    "function Test-U17Content([string]$a,[string]$b) { "
     "foreach ($s in @('BACKLOGIT_ENABLE_LAYOUT_MIGRATION=1','.migration-state.meta','ownership unconfirmed',"
     "'destination_created','legacy-current-bytes','backup','separate destructive approval','227-S','30-minute',"
     "'preserve both state files','Monitoring owner: Ship','Rollback owner: operator',"
-    "'hash mismatch','journal orphan','never blind-compensate',"
-    "'Legacy source-only: refuse and retain evidence; no terminal metadata',"
-    "'Never-created destination: verified new-run intent only',"
-    "'Orphan retirement: verified terminal receipt only')) { "
-    "if (-not $a.Contains($s)) { exit 1 } }; "
+    "'hash mismatch','journal orphan','never blind-compensate')) { "
+    "if (-not $a.Contains($s)) { return $false } }; "
+    "$lines=@($a -split '\\r?\\n'); "
+    "foreach ($line in @('Legacy source-only: refuse and retain evidence; no terminal metadata.',"
+    "'Never-created destination: verified new-run intent only.',"
+    "'Orphan retirement: verified terminal receipt only.')) { "
+    "if (-not ($lines -ccontains $line)) { return $false } }; "
     "foreach ($s in @('OP1 is performed','PR #687','v1.14.0','47','strict',"
     "'Startup success is not a clean strict audit',"
     "'OP2 was not performed at Stage observation 2027-01-02T04:47:25Z',"
     "'Execution prerequisite: qualified workspace-contained POSIX fixtures','Observed execution evidence:')) { "
-    "if (-not $b.Contains($s)) { exit 1 } }; "
+    "if (-not $b.Contains($s)) { return $false } }; "
     "if ($b.Contains('OP1 is pending') -or $b.Contains('full strict audit: PASS') -or "
     "$a.Contains('delete the journal before recovery') -or "
     "$a.Contains('Legacy source-only: retire') -or $a.Contains('Orphan retirement: any sidecar') -or "
-    "$a.Contains('Never-created destination: legacy observation')) { exit 1 }; "
+    "$a.Contains('Never-created destination: legacy observation')) { return $false }; "
+    "$blocks=[regex]::Matches($b,'(?ms)^Observed execution evidence:\\r?\\n(?<body>.*?)(?=^#{1,6}\\s|\\z)'); "
+    "if ($blocks.Count -ne 1) { return $false }; $body=$blocks[0].Groups['body'].Value; "
+    "$fs=[regex]::Matches($body,'(?m)^Filesystem: (ext4|xfs|btrfs)\\r?$'); "
+    "$roots=[regex]::Matches($body,'(?m)^Fixture root: /mnt/c/Source/GitHub/backlogit/logs/posix-fixtures\\r?$'); "
+    "$times=[regex]::Matches($body,'(?m)^Observed at UTC: ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?Z)\\r?$'); "
+    "$refs=[regex]::Matches($body,'(?m)^Evidence reference: (docs/[A-Za-z0-9_./-]+\\.(?:md|json)(?:#[A-Za-z0-9_-]+)?)\\r?$'); "
+    "if ($fs.Count -ne 1 -or $roots.Count -ne 1 -or $times.Count -ne 1 -or $refs.Count -ne 1) { return $false }; "
+    "$when=[datetimeoffset]::MinValue; if (-not [datetimeoffset]::TryParse($times[0].Groups[1].Value,[ref]$when)) { return $false }; "
+    "$ref=$refs[0].Groups[1].Value.Split('#')[0]; "
+    "if ($ref -match '(^|/)\\.\\.(/|$)|(^|/)(TODO|TBD|placeholder)(/|\\.|$)') { return $false }; "
+    "return $true }; "
+)
+
+DOCS = (
+    "$ErrorActionPreference='Stop'; " + CONTENT_CHECK +
+    "$paths=@('docs/design-docs/legacy-queue-layout-recovery.md','docs/design-docs/workspace-mcp-inventory-repair.md'); "
+    "foreach ($p in $paths) { if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { exit 1 } }; "
+    "$a=Get-Content -Raw -LiteralPath $paths[0]; $b=Get-Content -Raw -LiteralPath $paths[1]; "
+    "if (-not (Test-U17Content $a $b)) { Write-Output 'Required runbook structure or execution evidence missing'; exit 1 }; "
+    "$evidenceBody=[regex]::Match($b,'(?ms)^Observed execution evidence:\\r?\\n(?<body>.*?)(?=^#{1,6}\\s|\\z)').Groups['body'].Value; "
+    "$trace=[regex]::Match($evidenceBody,'(?m)^Evidence reference: (docs/[A-Za-z0-9_./-]+\\.(?:md|json)(?:#[A-Za-z0-9_-]+)?)\\r?$').Groups[1].Value.Split('#')[0]; "
+    "$workspace=[IO.Path]::GetFullPath((& git rev-parse --show-toplevel)); "
+    "$tracePath=[IO.Path]::GetFullPath([IO.Path]::Combine($workspace,$trace)); "
+    "if (-not $tracePath.StartsWith($workspace+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or "
+    "-not (Test-Path -LiteralPath $tracePath -PathType Leaf)) { exit 1 }; "
     "$f=[regex]::Matches($b,'(?ms)```json\\s*\\r?\\n(.*?)\\r?\\n```'); "
     "if ($f.Count -ne 1) { exit 1 }; $j=$f[0].Groups[1].Value | ConvertFrom-Json; "
     "$recipe=$j.registration_recipe; " + RECIPE_CHECK +
@@ -336,6 +367,18 @@ def projection():
             acceptance += "\n* Exact required test functions: " + ", ".join(f"`{n}`" for n in names)
         acceptance += "\n* At most two allowed files, four implementation functions, three concrete scenarios and approximately two hours"
         acceptance += "\n* All retained safety controls pass; no assertion is omitted, weakened or skipped"
+        if unit == 17:
+            acceptance += (
+                "\n* Required downstream implementation-PR acceptance before merge: a named human actually reads BOTH runbooks "
+                "in that PR and records reviewer, PR URL, reviewed HEAD/file identity, UTC time and decision. "
+                "The operator's ADVISORY acceptance is not that future read. Machine string/whole-line checks cannot judge "
+                "meaning, detect contradictory surrounding prose or certify paraphrases"
+                "\n* Carry human_runbook_review as an unsatisfied PR/release condition until that actual read is recorded; "
+                "mechanical task completion does not satisfy it, and no early PR creation is needed for the task loop"
+                "\n* Under Observed execution evidence: include unique nonempty Filesystem, Fixture root, Observed at UTC "
+                "and Evidence reference lines; the referenced contained docs artifact must exist. A bare heading, "
+                "whitespace, malformed time, unqualified filesystem or placeholder reference fails"
+            )
         description = (
             f"Plan unit U{unit:02d}; existing chore 002-C; queued shipment 228-S.\n"
             f"Source IDs 7506CAF8/02C82A03; decision `{SOURCE}`; governing plan `{PLAN}`.\n"
@@ -349,7 +392,8 @@ def projection():
             "* Scope freeze: this task's files and behavior only; no config, GSD, unrelated shipment/stash or harness-policy edits\n"
         )
         notes = (
-            "Operator selected restructure on 2027-01-02 UTC; no plan approval is recorded.\n"
+            "Operator said \"apply the restructure with both fixes\" on 2027-01-02 UTC: accepts the ADVISORY result "
+            "and authorizes staging amendment, not line-by-line plan reading, claim, implementation or Ship.\n"
             "OP1 is performed by PR #687, pinning v1.14.0. This task does not repeat setup.\n"
             "Native/cross-compile verification and all observed compile/RED/GREEN are Ship-owned.\n"
             "Use contained disposable fixtures under already-ignored workspace logs; no shared mutable globals, "
@@ -388,7 +432,7 @@ def projection():
                 + "\n```\n\n<!-- END:green-regression-contract -->\n"
             )
         if unit in (4, 18):
-            notes += "\nWindows Go cross-compiles a fresh GUID Linux test binary into existing ignored logs; Ubuntu-26.04 executes it on the same tree. Linux Go is absent. OP2 qualified POSIX fixtures under workspace logs/posix-fixtures are NOT available on the current 9p/drvfs mount. Operator must separately provide/approve that mount. No configuration change, /tmp fallback, overwrite, skip or simulated native proof. Before OP2, halt POSIX_FIXTURE_FS_UNQUALIFIED. U18 requires both Windows and Linux named passes.\n"
+            notes += "\nOP2 performed: Orchestrator verified ext4 at 2027-01-02T08:22:22Z, 0600/0400 permission readback and directory fsync; separately verified a Linux core test binary runs from this workspace. Stage only rechecked findmnt, not those tests. Backing image logs/posix-fixtures.img is gitignored; mount is not persistent across WSL stop/Windows restart. Before every native run detect it with the exact findmnt guard. If lost/unqualified, halt POSIX_FIXTURE_FS_UNQUALIFIED and ask operator softwaresalt to restore; Stage/Ship must not mount, alter or delete the image/fixtures. Windows Go cross-compiles fresh GUID binaries; no /tmp fallback, skip or simulated native proof. U18 requires both hosts.\n"
         body = (
             "## Description\n\n<!-- BEGIN:description -->\n" + description + "<!-- END:description -->\n\n"
             "## Acceptance Criteria\n\n<!-- BEGIN:acceptance-criteria -->\n" + acceptance + "\n<!-- END:acceptance-criteria -->\n\n"
@@ -427,12 +471,23 @@ def validate(units):
 
 def apply(plan, units):
     final = plan.rsplit("## Plan Review", 1)[-1]
-    assert re.search(r"(?m)^decision: PASS$", final), "Live amendment requires final PASS"
+    passed = re.search(r"(?m)^decision: PASS$", final)
+    accepted = re.search(r"(?m)^decision: ADVISORY$", final) and re.search(r"(?m)^operator_authorization: approved$", final)
+    assert passed or accepted, "Live amendment requires PASS or explicitly accepted ADVISORY"
     assert re.search(r"(?m)^dispatch_mode: (multi-agent-dispatch|single-agent-declared-degradation)$", final)
     current = cli("get", "228-S", "--format", "json", get_json=True)
     assert current["status"] == "queued"
     expected_original = {"002-C"} | {f"002.{i:03d}-T" for i in range(8, 35)}
     assert set(current["custom_fields"]["items"]) == expected_original
+    parent = cli("get", "002-C", "--format", "json", get_json=True)
+    assert parent["artifact_type"] == "chore" and parent["status"] == "queued"
+    originals = {}
+    for i in range(8, 35):
+        item = f"002.{i:03d}-T"
+        old = cli("get", item, "--format", "json", get_json=True)
+        assert old["id"] == item and old["artifact_type"] == "task" and old["status"] == "queued" and old["parent_id"] == "002-C"
+        assert set(old.get("dependencies", [])) <= expected_original - {"002-C"}
+        originals[item] = old
     targets = ",".join("'" + item + "'" for item in RETIRED)
     rows = cli("query", "SELECT COUNT(*) AS active_linked FROM stash_links sl "
                "JOIN stash_entries se ON se.stash_id=sl.stash_id WHERE sl.item_id IN (" +
@@ -446,8 +501,7 @@ def apply(plan, units):
     # Remove the old entire internal graph through governed operations, then add exactly the reviewed graph.
     for i in range(8, 35):
         item = f"002.{i:03d}-T"
-        old = cli("get", item, "--format", "json", get_json=True)
-        assert old["status"] == "queued" and old["parent_id"] == "002-C"
+        old = originals[item]
         for dep in old.get("dependencies", []):
             cli("dep", "remove", item, dep)
     for u in units:
@@ -465,7 +519,10 @@ def apply(plan, units):
         "Cover only 7506CAF8/02C82A03; decision " + SOURCE + "; live plan " + PLAN +
         ". Restructured 228-S has 22 bounded tasks, zero red deliverables/covered-by and two closed exemptions "
         "(002.023-T verification-only,002.024-T docs-only). OP1 performed by PR #687, pins v1.14.0. "
-        "No plan approval or claim authority recorded. Five superseded children archived as rejected with traceability. "
+        "Operator accepted ADVISORY and authorized this staging amendment with both runbook fixes; not line-by-line reading or claim authority. "
+        "OP2 ext4/mode/fsync verified by Orchestrator at 2027-01-02T08:22:22Z; volatile mount restored only by operator if lost. "
+        "Required human reading of both runbooks in implementation PR remains a before-merge/release condition. "
+        "Five superseded children archived as rejected with traceability. "
         "Ship must honor 20-task session limit and normal same-shipment recovery. "
         "Orchestrator owns source Docline/Markdown validation and administrative integration. "
         "No held shipment/config/harness/GSD/stash scope.")
@@ -474,7 +531,10 @@ def apply(plan, units):
         ". Parent-first exact 22-task manifest; 13 dependency waves; zero red-deliverable mapping. "
         "Only 002.023-T/002.024-T are harness-exempt. Ordinary code/declaration tasks use test-first "
         "harness-surface:harness-architect; no initial harness-ready claim. OP1 performed by PR #687. "
-        "20-task Ship session limit requires governed pause/resume; no automatic resumption or plan approval. "
+        "Operator accepted ADVISORY for Stage amendment, not line-by-line reading or Ship authority. "
+        "OP2 performed by operator and verified by Orchestrator; recheck mount before native runs and ask operator to restore if lost. "
+        "Record actual human reading of both runbooks in implementation PR before merge/release. "
+        "20-task Ship session limit requires governed pause/resume; no automatic resumption. "
         "Verify current-source startup/recipe and full strict-audit residuals without configuration mutation. "
         "Prior amendment history is historical in docs/memory/2027-01-02/stage-228-superseded-plan.md.")
     print("AMENDMENT_APPLIED", order)
