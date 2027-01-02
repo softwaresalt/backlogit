@@ -76,17 +76,48 @@ func TestMigrateFlatToHierarchical_MovesFiles(t *testing.T) {
 	assert.False(t, report.DryRun)
 }
 
-func TestMigrateFlatToHierarchical_StateFileCreated(t *testing.T) {
-	// Arrange
+func TestU228U19_EmptyMigrationCreatesNoState(t *testing.T) {
 	ws := setupMigrationWorkspace(t)
+	storageRoot := filepath.Join(ws.RootPath, ".backlogit")
+	statePath := filepath.Join(storageRoot, ".migration-state")
+	sidecarPath := statePath + ".meta"
+	queuePath := filepath.Join(storageRoot, "queue")
+	before := u228U19StorageEntries(t, storageRoot)
 
-	// Act
-	_, err := core.MigrateFlatToHierarchical(ws, false)
-
-	// Assert
+	preview, err := core.MigrateFlatToHierarchical(ws, true)
 	require.NoError(t, err)
-	statePath := filepath.Join(ws.RootPath, ".backlogit", ".migration-state")
-	assert.FileExists(t, statePath)
+	assert.True(t, preview.DryRun)
+	assert.Zero(t, preview.FilesMoved)
+	assert.Zero(t, preview.FilesSkipped)
+	assert.NoFileExists(t, statePath)
+	assert.NoFileExists(t, sidecarPath)
+	assert.NoDirExists(t, queuePath)
+	after := u228U19StorageEntries(t, storageRoot)
+	assert.Equal(t, before, after, "empty preview must leave the storage tree unchanged")
+
+	report, err := core.MigrateFlatToHierarchical(ws, false)
+	require.NoError(t, err)
+	assert.False(t, report.DryRun)
+	assert.Zero(t, report.FilesMoved)
+	assert.Zero(t, report.FilesSkipped)
+	assert.NoFileExists(t, statePath, "empty live apply must not create a migration journal")
+	assert.NoFileExists(t, sidecarPath, "empty live apply must not create a migration sidecar")
+	assert.NoDirExists(t, queuePath, "empty live apply must not create the queue")
+	after = u228U19StorageEntries(t, storageRoot)
+	assert.Equal(t, before, after, "empty live apply must leave the storage tree unchanged")
+}
+
+func u228U19StorageEntries(t *testing.T, root string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	var names []string
+	for _, entry := range entries {
+		if entry.Name() != ".locks" {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
 }
 
 func TestRollbackMigration(t *testing.T) {
