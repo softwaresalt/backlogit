@@ -16,10 +16,12 @@ docline:
 
 ## Source and Problem Frame
 
-Accepted source:
+Planning source:
 `docs/decisions/2027-01-01-data-safety-deliberation.md`.
-The operator authorized this exact two-entry pipeline and conservative
-defaults. `skip_plan`, `skip_review`, and `force_harvest_no_gates` are false.
+The operator authorized staging option 2. Stage used conservative planning
+assumptions as instructed; the operator has not reviewed or approved this
+plan or its conservative decisions. `skip_plan`, `skip_review`, and
+`force_harvest_no_gates` are false.
 
 Covering artifact type: **chore**. One shipment, declared `dag-root`.
 This coordinates the self-hosted backlog's data-preservation and verified
@@ -521,7 +523,6 @@ No harvest occurred on this FAIL. A fresh complete review of the corrected
 dispatch_mode: multi-agent-dispatch
 decision: PASS
 review_attempt: 2
-operator_authorization: approved
 
 All seven selected lenses completed independent reviews of the full current
 plan and its source: Constitution, Go, Scope Boundary, Learnings (capable
@@ -539,9 +540,11 @@ explicit. All 27 units have acceptance outcomes and configured task
 parents; planning-state validation found zero bound violations and an
 acyclic graph.
 
-The current operator invocation authorizes staging these conservative
-scope decisions. This is not authorization for OP1 configuration
-replacement, live migration/rollback, or release enablement.
+The operator authorized staging option 2, not approval of this plan or its
+conservative decisions. They have not reviewed or approved either; these
+remain Stage-selected planning assumptions. Staging authorization does not
+authorize OP1 configuration replacement, live migration/rollback, or
+release enablement.
 
 External gates remain: Orchestrator source-entrypoint Docline/markdown
 lint and staging merge; operator OP1 trusted local bootstrap before Ship

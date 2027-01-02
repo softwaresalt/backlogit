@@ -19,11 +19,13 @@ docline:
 
 The operator said **"Now, stage option 2"** to **"Stage data safety
 (7506CAF8 critical bug; 02C82A03 high bug). Plan a shipment to fix
-file-moving migration and MCP startup."** The current invocation explicitly
-authorizes deliberation, planning, hardening, review, harvest, and one queued
-shipment, using recorded conservative defaults where further decisions would
-otherwise be needed. This is authorization to stage, not to migrate live data,
-change installed configuration, upgrade tools, or execute Ship.
+file-moving migration and MCP startup."** The operator authorized staging
+option 2. The invocation requested deliberation, planning, hardening, review,
+harvest, and one queued shipment. Stage used conservative planning
+assumptions as instructed; the operator has not reviewed or approved the
+plan or its conservative decisions. This is authorization to stage, not to
+migrate live data, change installed configuration, upgrade tools, or execute
+Ship.
 
 The covering release unit is a chore: **Protect migration data and restore
 verified MCP startup**. Its two streams protect the same self-hosted workspace:
@@ -180,7 +182,9 @@ writer exclusion, launcher rewrites, and a GSD toolchain upgrade.
 
 ## Decision
 
-Select Option A under the current invocation's conservative-default authority.
+Stage selected Option A as a conservative planning assumption for staging
+option 2, not as an operator-approved outcome. The operator has not reviewed
+or approved the plan or its conservative decisions.
 The release unit remains one chore and one shipment with isolated tasks.
 Plan now; harden for data-loss risk; require complete persona review before
 harvest. No planning or review bypass is authorized.

@@ -49,8 +49,10 @@ No new pre-deliberation grouping proposal: one ordinary task-shaped entry,
 one forced-deliberation deferred entry, and exact operator-selected scope.
 The durable deliberation validates the two-stream covering chore:
 `docs/decisions/2027-01-01-data-safety-deliberation.md`.
-Conservative Option A accepted under explicit invocation authority; Option B
-rejected for scope, compatibility, and held-shipment overlap.
+Stage selected Option A as a conservative planning assumption for staging
+option 2. The operator has not reviewed or approved the plan or its
+conservative decisions. Stage rejected Option B for scope, compatibility,
+and held-shipment overlap.
 
 Medium-confidence learnings from 137 compound files: no-clobber occupancy,
 durable write classes, journal preservation, verified image identity, and
@@ -167,6 +169,9 @@ findings and is not declared fixed.
 
 ## Final Review and Conservative Decisions
 
+The operator authorized staging option 2 only; the conservative decisions
+below are Stage-selected planning assumptions, not operator approval.
+
 Final review: `multi-agent-dispatch`, `PASS`, attempt 2, seven completed
 independent plan lenses, zero remaining P0/P1/P2/P3 findings. The initial
 incomplete dispatch's two P1/eight P2 observations and the first complete
@@ -231,6 +236,20 @@ before Ship can claim. Startup has 5 blockers; broader strict audit has
 is authorized. Stage's frontmatter inspection is not a linter result;
 Orchestrator owns source-entrypoint Docline/markdown lint and staging merge
 gates under this invocation.
+
+## Authorization Wording Correction
+
+The Orchestrator requested this same-task correction before push. Removed
+the unsupported approval marker from the final PASS review and corrected
+plan, decision, and memory prose. The operator said "Now, stage option 2";
+they have not reviewed or approved the plan or its conservative decisions.
+
+Native query checked `002-C`, `228-S`, and all 27 task descriptions. None
+asserted operator approval, so no backlog item or shipment was edited.
+Verdict, findings, scope, dependencies, and membership remain unchanged.
+The PASS harvest contract requires valid `dispatch_mode` and
+`decision: PASS`; it does not require an operator-approval marker. The
+approval marker is reserved for an explicitly confirmed ADVISORY decision.
 
 Recommend this repair before `227-S`; never edit its held scope. Existing
 `224-S` is archived without projected shipped provenance, so use declared
