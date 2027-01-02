@@ -28,11 +28,15 @@ Session record: `docs/memory/2027-01-02/stage-228-restructure.md`.
 No source/test/config/harness/GSD change is authorized. The fenced apply
 path uses only governed backlogit operations and refuses an unaccepted
 review record or unexpected live scope.
-Execution stopped at the first queued-to-rejected retirement transition.
-Task/body/edge updates and five manifest removals succeeded, but archive,
-reorder and parent/shipment updates did not. Do not rerun the whole apply
-path against its original-manifest guard; use the factual partial state in
-`stage-228-apply-restructure.md` and a newly authorized bounded continuation.
+The first application stopped at a queued-to-rejected transition.
+The supplied, proven continuation instead uses explicit administrative
+queued -> active -> abandoned -> archive, never done or implementation.
+Do not rerun this whole initial-application path against its original
+28-member guard. Current continuation evidence is in
+`stage-228-finish-restructure.md`; earlier partial history is preserved.
+The administrative continuation completed all five abandoned archives,
+exact manifest order, parent/shipment descriptions and old-checkpoint
+disposition. No implementation, shipment claim or new review occurred.
 
 ## Exact Projection Text
 
@@ -496,7 +500,8 @@ def apply(plan, units):
     # Preserve each retired item's original evidence and record the operator-bound absorption.
     for item, reason in RETIRED.items():
         cli("comment", "add", item, "--actor", "stage", "--comment",
-            "RESTRUCTURED: 228-S; operator selected restructure 228-S. " + reason + " Not implemented; archival retirement.")
+            "ADMINISTRATIVE RETIREMENT ONLY: brief active status is solely the permitted transition path to abandoned; "
+            "no implementation work started and no shipment was claimed. " + reason)
         cli("shipment", "remove", "228-S", item, "--reason", reason)
     # Remove the old entire internal graph through governed operations, then add exactly the reviewed graph.
     for i in range(8, 35):
@@ -510,9 +515,21 @@ def apply(plan, units):
             "--complexity-ruleset-version", "stage-228-restructure-v1")
         for dep in u["dependencies"]:
             cli("dep", "add", u["id"], dep, "--type", "blocks")
+    protected = [cli("get", i, "--format", "json", get_json=True) for i in ("002-C", "228-S")]
     for item in RETIRED:
-        cli("move", item, "--status", "rejected")
+        for state in ("active", "abandoned"):
+            cli("move", item, "--status", state)
+            for baseline in protected:
+                observed = cli("get", baseline["id"], "--format", "json", get_json=True)
+                for key in ("status", "body", "labels", "dependencies", "custom_fields"):
+                    assert baseline.get(key) == observed.get(key), "Unexpected protected-item side effect"
         cli("archive", item)
+        archived = cli("get", item, "--format", "json", get_json=True)
+        assert archived["status"] == "archived" and archived["archived_status"] == "abandoned"
+        for baseline in protected:
+            observed = cli("get", baseline["id"], "--format", "json", get_json=True)
+            for key in ("status", "body", "labels", "dependencies", "custom_fields"):
+                assert baseline.get(key) == observed.get(key), "Unexpected protected-item side effect"
     order = ["002-C"] + [u["id"] for u in sorted(units, key=lambda u: (u["wave"], u["id"]))]
     cli("shipment", "reorder", "228-S", "--items", ",".join(order))
     cli("update", "002-C", "--description",
@@ -522,7 +539,7 @@ def apply(plan, units):
         "Operator accepted ADVISORY and authorized this staging amendment with both runbook fixes; not line-by-line reading or claim authority. "
         "OP2 ext4/mode/fsync verified by Orchestrator at 2027-01-02T08:22:22Z; volatile mount restored only by operator if lost. "
         "Required human reading of both runbooks in implementation PR remains a before-merge/release condition. "
-        "Five superseded children archived as rejected with traceability. "
+        "Five superseded children archived as abandoned with traceability; administrative active was not implementation. "
         "Ship must honor 20-task session limit and normal same-shipment recovery. "
         "Orchestrator owns source Docline/Markdown validation and administrative integration. "
         "No held shipment/config/harness/GSD/stash scope.")

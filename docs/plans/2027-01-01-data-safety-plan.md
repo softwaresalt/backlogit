@@ -616,12 +616,15 @@ Retire exactly **002.012-T, 002.021-T, 002.022-T, 002.027-T,
 U16/U17, U09 and U02 respectively. All remaining old test-shaped IDs
 are reused as bounded ordinary declaration/behavior slices.
 Governed retirement: append traceability comment, remove from queued
-228-S with reason, remove obsolete dependency edges, move to rejected
-and archive through backlogit. Never mark retired work implemented/done,
-delete files, hand-edit status or force gates. If the installed archive
-operation rejects a valid rejected terminal, halt and report its
-documented alternative; never silently leave a queued sibling blocking
-closure. No superseded queued/active child may remain under 002-C.
+228-S with reason and remove obsolete dependency edges. The initial
+queued -> rejected transition was refused by the installed default hook.
+The proven authorized continuation explicitly comments that active is
+administrative only, then uses queued -> active -> abandoned -> archive,
+one task at a time, checking 002-C/228-S for unexpected side effects.
+Archive preserves `archived_status: abandoned`. Never mark work implemented/done,
+delete files, hand-edit status or force gates. If any governed operation is refused or has an unexpected protected-item
+side effect, stop and report rather than change status/hook/config files.
+No superseded queued/active child may remain under 002-C.
 
 Rewrite entire live task descriptions, acceptance and implementation
 notes through backlogit, replacing all old red/exempt blocks and stale
@@ -978,3 +981,21 @@ implementation-PR requirement, not a machine-certified assertion.
 Orchestrator will rubber-duck the two fixes. OP2 is performed as recorded
 above; Ship must requalify it and defer lost-mount restoration to operator.
 Prior review-time live-census and OP2-absence statements are historical.
+
+### Completed Authorized Packaging
+
+The proven administrative continuation retired exactly 002.012-T,
+002.021-T, 002.022-T, 002.027-T and 002.028-T through commented
+active -> abandoned -> archive, never done or implementation.
+All archive records preserve `archived_status: abandoned`; 002-C/228-S
+protected state was unchanged throughout those transitions.
+The exact 23-member parent-first manifest, 22 task contracts, 35 blocks
+edges, 13 waves, two exemptions and zero RED mapping are now verified.
+Parent/shipment descriptions are updated; no superseded nonterminal
+child remains that would block chore closure.
+The older Stage checkpoint was administratively abandoned by operator
+softwaresalt, preserving its historical FAIL rather than claiming resume.
+Current evidence and execution conditions are in
+`docs/memory/2027-01-02/stage-228-finish-restructure.md`.
+This finishes Stage shaping only; actual implementation/claim/merge and
+human runbook reading still require their proper downstream gates.
