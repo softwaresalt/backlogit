@@ -893,6 +893,9 @@ Conservative merged reviewed counts: **0 P0, 0 P1, 2 P2**.
   success; a selected zero-findings gate must halt.
 * The old red_baseline_sha capture cross-reference remains unfixed but
   unreachable because this design has ZERO red-deliverable tasks.
+  That applies ONLY to the candidate: the unchanged LIVE 27-task shipment
+  still carries its old RED contracts and remains exposed to that blocker.
+  Do not execute the live manifest as though this proposal was installed.
 * The 20-task session cap remains: ordinary work ends at wave 11, then
   separately confirmed same-cursor resumption precedes the two exemptions.
 

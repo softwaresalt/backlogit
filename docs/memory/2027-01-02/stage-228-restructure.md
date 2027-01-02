@@ -177,7 +177,9 @@ bounded DOCS correction; administrative integration/source Docline/
 Markdown validation; actual compile/RED/GREEN/native/current-source MCP
 fixture/full-suite/scheduler/root/log/claim/closure evidence.
 Historical strict audit 47 is a conditional blocker. Old RED baseline
-reference defect is deliberately unreachable, not repaired.
+reference defect is unreachable ONLY in the zero-RED candidate, not
+repaired. It remains reachable in the unchanged LIVE 27-task shipment.
+The live manifest must not be executed as though the proposal was installed.
 Static plan YAML/source/title validation and command AST parsing passed.
 No build, test suite or linter ran. Git working-diff whitespace checked.
 
@@ -246,3 +248,7 @@ Commit only explicit planning/memory/current resolved milestone paths on
 the existing administrative branch, with required footer/trailer.
 No push, PR, merge or main commit. Final index sync runs after artifact
 mutations/commit; the caller receives actual SHA and sync outcome.
+Initial planning-only commit:
+`75ce3ba9bb5fb2f2819d1032f3dccf3bd7574e98`.
+An explicit-path documentation follow-up clarifies candidate-versus-live
+RED reachability; it does not add a review attempt or change the gate.
