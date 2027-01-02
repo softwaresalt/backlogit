@@ -1,1177 +1,915 @@
 ---
 chunk_strategy: h1-h2-h3
-description: 'Atomic repairs for optional queue layout migration and verified workspace MCP startup.'
+description: 'Restructure queued 228-S into bounded test-first safety slices and valid evidence exemptions.'
 doc_type: plan
 schema_version: '1.0'
 source: docs/plans/2027-01-01-data-safety-plan.md
-title: 'Protect migration data and restore verified MCP startup'
+title: 'Restructured migration data safety and verified MCP startup'
 docline:
-  date: '2027-01-01'
-  created_at: '2027-01-01T23:22:00Z'
+  date: '2027-01-02'
+  created_at: '2027-01-02T04:30:00Z'
   agent: stage
-  source_stash_ids:
-    - 7506CAF8
-    - 02C82A03
 ---
 
-## Source and Problem Frame
+## Source and Authority
 
-Planning source:
-`docs/decisions/2027-01-01-data-safety-deliberation.md`.
-The operator authorized staging option 2. Stage used conservative planning
-assumptions as instructed; the operator has not reviewed or approved this
-plan or its conservative decisions. `skip_plan`, `skip_review`, and
-`force_harvest_no_gates` are false.
+Source: `docs/decisions/2027-01-01-data-safety-deliberation.md`.
+Covering chore: `002-C`. Existing queued shipment: `228-S`.
+Stable intake provenance: `7506CAF8` and `02C82A03`; neither stash entry is
+read or changed in this operation. The prior decision preserves PR 680,
+thread/task N/A, feature 223-F and shipment 224-S provenance.
 
-Covering artifact type: **chore**. One shipment, declared `dag-root`.
-This coordinates the self-hosted backlog's data-preservation and verified
-agent-access repair without mixing skill domains inside tasks.
+The operator said **"restructure 228-S"**, selecting:
 
-At clean main `d459003187786d4861dab7786b5c2a0926095a84`, layout migration
-still sweeps arbitrary storage folders, keys planned destinations
-case-sensitively, writes its state after moves, and replaces outstanding
-state on another live run. The occupied-target preflight is already present.
-MCP startup on the installed image fails with five unchanged-inventory
-violations. Startup evidence is installed-image evidence, not proof of
-current-source binary behavior; Ship must reproduce both independently.
+> Drop the separate test-only tasks. Each code task gets its own failing
+> test through Ship's normal path, as the 226-S tasks are planned. Remove
+> the two setup tasks PR #687 largely covered. Needs a new plan and review.
 
-## Requirements Trace
+This authorizes a new bounded planning/review operation after the previous
+circuit opened. It does not approve this plan, authorize implementation or
+claim, or waive a gate. No approval field is recorded. All bypass flags
+remain false. The old planning/review history is preserved at
+`docs/memory/2027-01-02/stage-228-superseded-plan.md` and in Git.
+It is not part of the live contract.
 
-| ID | Requirement and source | Units |
-| --- | --- | --- |
-| R1 | 7506CAF8: migrate only known legacy artifact folders; exclude templates, reports, logs, archive, queue, and dot folders | U01, U02 |
-| R2 | 7506CAF8: reject occupied and case-fold-equivalent destinations before any write; no clobber at the actual write | U03, U04, U18 |
-| R3 | 7506CAF8: durable intent before movement; preserve outstanding state on repeated or empty live run | U05, U06, U07, U08 |
-| R4 | 7506CAF8: explicit interrupted-run recovery with content-identity proof, truthful partial failure, and legacy compatibility | U09, U10, U11, U18 |
-| R5 | 7506CAF8: keep live migration opt-in and dry-run non-mutating; surface failure without success-shaped summaries | U12, U13, U17 |
-| R6 | 02C82A03: restore verified local inventory without disabling checks or silently trusting observed hashes | U14, U16, U17 |
-| R7 | 02C82A03: register backlogit in the active MCP configuration and prove tools plus served-root identity | U15, U16, U17 |
-| R8 | Two-entry scope: no schema-2 feature, held shipment edit, launcher rewrite, binary upgrade, or GSD write | All units; U17 |
-| R9 | Safety reinforcement: no post-intent artifact rewriting, durable pathname/ownership proof, and restrictive copy permissions | U04,U06,U08,U10,U18,U23-U25 |
+Continue on `chore/stage-228-s-contract-amendment`, initially
+`1fe46b98`, above `origin/main` `fc71cfa5`. Do not alter 226-S, 227-S,
+their tasks, configuration, harness/policies, GSD or existing log evidence.
+Only the existing 228-S IDs are reused; no new backlog item is proposed.
 
-## Design
+## Problem Frame and Completed Setup
 
-### Source selection and no-clobber movement
+Layout migration currently discovers arbitrary storage folders, uses
+replacement-capable rename, writes intent after movement, replaces
+outstanding state, and tolerates missing rollback files. CLI layout
+rehydration happens after core returns and can emit success-shaped output
+before discovering an error. We retain the opt-in gate and conservative
+recovery boundary from the source decision.
 
-Use an explicit historical-directory allowlist derived from the existing
-legacy layouts and their fixtures, not all current registry destinations.
-Initial supported names are `features`, `tasks`, `bugs`, `subtasks`,
-`chores`, `epics`, `spikes`, and `deliberations`; omit unsupported historical
-names unless repository evidence establishes them before U02. `queue`,
-`archive`, `templates`, `reconcile`, `reports`, `logs`, `checkpoints`,
-`memory`, and dot directories are never migration sources. A custom
-arbitrary directory is not authorized merely because it contains Markdown.
+PR #687 merged at `2027-01-02T02:00:26Z`, commit
+`fc71cfa539bf786d2afd10db8788adba49227308`. It repaired the inventory
+and pinned v1.14.0, contrary to the earlier plan's upgrade advice.
+That is a completed fact, not fresh upgrade authority.
+The installed `.bin/backlogit.exe` SHA-256 matches the inventory:
+`67b7ac41714f723c57534313fd663730701d1172e0efa719491f934d21657ebf`.
+MCP version/metadata and index sync work. `.mcp.json` already registers
+backlogit with `["mcp","--cwd","C:\\Source\\GitHub\\backlogit"]`.
+**OP1 is performed**; Ship repeats its own attestation.
 
-Validate regular-file identity, supported artifact frontmatter and type,
-schema admission, containment, and symlink/reparse refusal. Preserve raw
-artifact bytes and mode; do not reserialize frontmatter. Unsupported or
-unparseable candidates make the complete plan fail before any movement.
-Collect filesystem evidence, not index-only evidence of availability.
+Retire 002.021-T and 002.022-T instead of repeating setup or creating
+receipts for completed mutations. Outstanding current-source startup,
+trusted-image identity, active-client recipe and strict-audit reporting
+belong to 002.023-T/002.024-T. The last strict audit reported 47 findings;
+startup success does not imply that audit is clean.
 
-Compare destination basenames using conservative case folding on every
-platform, including the Windows `A.md`/`a.md` case. Reject unsafe or
-ambiguous Windows filename aliases rather than assume they are distinct.
-Keep the occupied-destination preflight and recheck under canonical locks.
+## Execution Contract
 
-`os.Rename` is replacement-capable and MUST NOT be the no-clobber primitive.
-Use workspace-anchored handles and exclusive-create destination copying,
-with existing containment/no-follow helpers. Sync and hash the copied
-file, verify source identity and bytes again, then remove the source only
-after durable copy confirmation and journal persistence. Reject
-unsupported filesystem/topology guarantees rather than silently degrade
-to replacement. No speculative filesystem library is required.
+The live set contains **22 tasks**: 20 ordinary harness-required tasks,
+one `verification-only` task and one `docs-only` task.
+There are **zero red-deliverable tasks**, zero `covered-by` tasks and no
+cross-wave open red. All code tasks use:
 
-Destination access restrictions must be established **before copying any
-artifact bytes**. Preserve effective source access restrictions, not only
-POSIX mode: on Windows this includes the source DACL and protected/inherited
-ACL behavior through handle-bound APIs. Use existing dependencies only.
-If security metadata cannot be represented or safely preserved, refuse and
-leave the source intact; do not silently inherit a broader queue ACL.
-U24 isolates the platform implementation from U04's two-file limit.
+* Execution posture: test-first
+* Harness surface: `harness-surface:harness-architect`
+* No initial `harness-ready` label; Ship certifies observed compile/RED
+* Own compiling assertion RED before implementation; own GREEN afterwards
+* At most two allowed files, four implementation functions and three
+  concrete scenarios, approximately two hours
+* One code domain; harness generation is Ship's preceding phase, not a
+  second test-only backlog item
 
-On POSIX, fsync the destination directory and any newly created queue
-ancestor before confirming the copy or removing its source, regardless of
-optional `durable_writes` configuration. A flush failure retains the source
-and journal and surfaces the appropriate durability error. U18 includes a
-destination-parent persistence failure; Windows retains its explicit
-best-effort directory-durability limitation.
+Harness files and declared stub/declaration surfaces are included in each
+allowed file list. Code tasks may own tests; build-feature still may not
+weaken the specification to obtain GREEN. Correct obsolete fixtures and
+rename obsolete assertions in the harness phase before recording RED.
+Existing GREEN controls belong outside the new task selector unless they
+are inside a composite test whose new behavior is genuinely RED.
 
-The operator stops non-governed writers before an approved live run.
-Canonical lifecycle/artifact locks coordinate governed writers; hashes and
-file identity catch observed out-of-band drift. Do not promise immunity
-to a hostile concurrent filesystem administrator. A late destination race
-must return a non-applied refusal and preserve both files.
+Declarations that would introduce an I/O seam precede its behavior task.
+A declaration's AST harness lands first. Its green declaration may have
+an inert, non-I/O refusal body so Go compiles; it is not written by
+harness-architect, never wired into existing callers at that stage, and
+never carries real copy/recovery behavior. The later behavior task has
+its own behavioral harness, then implements the already-declared seam.
+Permanent AST guards check signatures/types, not temporary refusal bodies.
+Unwired private declarations carry typed compile-time blank references
+in their own production file, after their AST RED. These references
+prevent unused/staticcheck failures before later waves without mutable
+globals, I/O wiring, `init` functions or lint exemptions.
+Before EVERY harness or deliverable commit, Ship runs `go vet ./...` and
+the constitutional lint/format gates; convergence is not the first vet.
 
-### Journal and interruption contract
+Instance-local `Workspace.layoutMigrationOps` follows the existing
+`writeStashEntriesAtomically` injection precedent. No new mutable global,
+`init`, TestMain, shared fixture, tag-based command exclusion or `t.Skip`
+is permitted. Nil callbacks select real defaults; they never waive
+permission, journaling or durability.
 
-Keep `.migration-state` as the historical JSON array of `{from,to}` pairs.
-Do not replace it with an incompatible envelope. New runs additionally
-write `.migration-state.meta`, a layout-only, versioned sidecar with run
-identity, root-relative paths, expected source hashes, modes, and per-entry
-progress. Include durable destination object identity (POSIX device/inode
-or Windows volume/file identity), captured from the exclusively opened
-handle and checked against the pathname. This is not the schema-2 journal
-planned by `227-S`.
+### Scoped Commands
 
-Treat both journals as untrusted claims. Validate authorized historical
-source folders, exact queue destinations, supported artifact identities,
-unique non-overlapping endpoints, and exact array/sidecar inventory
-correspondence. Containment alone does not authorize movement into or out
-of another workspace file. Unsupported but well-formed legacy routes
-retain evidence and require operator reconciliation.
+For each ordinary unit `U228U<number>`, the exact command is:
 
-Under the existing lifecycle-global then artifact lock order:
+```text
+$ErrorActionPreference='Stop'; $o=@(& go test -count=1 -v -run '^TestU228U<number>_' ./<package> 2>&1); $e=$LASTEXITCODE; $s=$o -join "`n"; Write-Output $s; if ($e -ne 0 -or $s -match 'no tests to run|no test files|--- SKIP:' -or $s -notmatch '(?m)^--- PASS: TestU228U<number>_') { exit 1 }; exit 0
+```
 
-1. Validate the whole plan and existing state paths. Refuse a new live run
-   whenever either state artifact already exists, including `null`, empty,
-   malformed, or completed-looking evidence; never overwrite it.
-2. For zero candidates with no outstanding state, report a no-op and create
-   neither state file nor queue directory.
-3. Reserve and durably write the complete legacy array with exclusive
-   creation. Create and durably write the sidecar before any file movement.
-   A crash between these writes leaves a legacy array, never moved files
-   without intent. A partial/corrupt journal is retained and refused.
-4. Persist copy intent, exclusively create the restrictive destination,
-   durably record handle-bound destination identity, copy/sync the file
-   and its parent/created ancestors, confirm its hash, persist
-   copy-confirmed state, recheck both identities and bytes, remove the
-   original, sync its parent, and persist moved progress.
-5. Stop on the first failure. Preserve all state and report completed,
-   pending, and indeterminate outcomes. Do not continue through errors and
-   later report the whole planned array as successful.
-6. Retain the completed state for explicit rollback. A second migrate must
-   not erase it. State retirement/new independent migration is an
-   operator-reviewed follow-up, not a new destructive cleanup command here.
+Substitute the unit and explicit package from the table, not a bare
+`./...`. The wrapper is an exact runnable PowerShell command, bypasses
+caches, anchors only that unit, and rejects vacuity/skips. Ship checks
+ALL expected named functions from the unit's acceptance list, not just
+the wrapper's minimum one match. No hidden full-package loop is allowed.
 
-   Before intent under the same lifecycle/artifact locks, reject pending
-   database-only link materialization using a non-mutating shared preflight.
-   The operator must materialize such links separately before retrying, with
-   its own preview/approval. No artifact rewriting is permitted after hashes
-   are captured. Move successful layout's link-preservation-before-rehydrate
-   guard and rehydration into the lock-held core phase; the link guard must be
-   proven a zero-artifact-write no-op after preflight. Remove the duplicate
-   CLI post-core materialization/rehydration, keeping existing output/error
-   and index-preservation behavior. U23 proves both the refusal and immediate
-   rollback hash validity. Source-import remains a separate unchanged route.
+U04 and U18 additionally use Windows Go and the registered Linux runtime.
+Linux Go is not needed. Each invocation qualifies a workspace-contained
+POSIX fixture mount and creates a fresh GUID-named ignored test binary.
+The exact generated command is in the task contract; its essential steps
+are:
 
-Use the existing durable-write error classes:
-`ErrWriteNotApplied` permits an explicit retry only after inspection;
-`ErrWriteIndeterminate` preserves possibly-applied state and forbids blind
-retry/compensation. Windows directory-entry persistence is best-effort:
-record that limitation rather than claim POSIX fsync guarantees.
+```text
+findmnt must qualify logs/posix-fixtures as ext4/xfs/btrfs
+git check-ignore and Test-Path must prove a new logs/<GUID>.test output
+Windows Go: GOOS=linux go test -c -count=1 -run '^TestU228U04_' -o <new-output> ./internal/core
+WSL: execute that exact binary with -test.count=1 -test.v -test.run '^TestU228U04_'
+Pass BACKLOGIT_TEST_FIXTURE_ROOT=<same-workspace>/logs/posix-fixtures to the child only
+Require every expected named PASS and no no-tests/skip/failure signal
+```
 
-### Explicit rollback and legacy state
+`wsl.exe` and distribution `Ubuntu-26.04` are registered. A read-only Git
+probe on the mounted tree returned the exact current Windows HEAD.
+Linux Go is absent; the cross-compile/native-execution command avoids
+that prerequisite. Cross-compilation and binary execution have NOT been
+verified by Stage. Ship must use this exact command for harness RED,
+task GREEN and convergence, never native Windows's empty selector.
+The actual mounted tree is 9p/drvfs without metadata support.
+**OP2, a qualified workspace-contained POSIX fixture mount, is NOT
+performed**. The operator must separately authorize/provide it. Stage
+does not mount filesystems or change configuration. Without OP2, the
+command blocks before compilation/RED; it never falls back to `/tmp`,
+skips assertions or accepts simulated native permission proof.
+There is one source branch/worktree. Binaries remain in ignored logs,
+never overwritten or deleted. U18 requires both Windows and Linux runs.
+Natural `!windows` source selection is not a command-tag exemption.
 
-No automatic recovery on workspace open and no new `--resume` switch.
-The existing opt-in `--rollback` route is the explicit recovery action.
-Revalidate the entire state and filesystem under locks before changing
-anything, then use reverse dependency order and the same no-clobber copy
-contract. Persist rollback intent/progress before each reversal.
-
-For a new-run sidecar, verify run identity, paths, hashes, and modes.
-Handle source-only, destination-only, and identical full-copy-both states
-according to recorded progress. Remove an owned duplicate only during an
-explicitly approved rollback after proving the intact original copy.
-Partial unknown copies, hash mismatch, source occupancy with different
-bytes, missing-both, malformed state, or redirected paths cause refusal;
-preserve evidence and require operator reconciliation.
-
-Legacy arrays remain readable. For an unambiguous source-absent/
-destination-present entry, snapshot and durably record the current
-destination bytes before non-clobbering reversal. Legacy state has no
-historical hash: report current-byte preservation, not proven restoration
-of the original pre-migration contents. Source-only legacy entries are
-non-mutating observations, not evidence of a historical successful move;
-ambiguous legacy pairs retain their state and require reconciliation.
-Never rewrite a legacy state into a new schema before successful validation.
-
-### Recovery classification and retirement
-
-| Recorded phase and filesystem | Conservative action |
-| --- | --- |
-| Intent only, source intact, no destination | No movement to reverse; retain/verify the run cursor |
-| Intent only, both full copies present, no durably recorded destination identity | Refuse reconciliation; equal hashes do not establish ownership |
-| Created/copy-confirmed, both full copies, matching durable identity and hashes | Explicit rollback may remove the proven owned duplicate after verifying intact source |
-| Moved, source absent, verified destination present | Explicit no-clobber reversal and durable progress update |
-| Any partial/changed copy, wrong identity, unauthorized pair, or missing-both | Refuse; retain all evidence and request reconciliation |
-| Terminal rolled-back sidecar with array already absent | Verify terminal receipt and finish retirement only; never repeat file reversal |
-| Nonterminal sidecar with array absent | Orphan-state refusal, not no-state success |
-
-A crash between exclusive creation and recording destination identity
-therefore preserves the source but requires reconciliation. Do not delete
-an unrelated identical file created after intent.
-
-Only retire state after every reversal is verified. First durably persist
-a terminal `rolled_back` sidecar containing the complete verified receipt;
-then remove and persist deletion of the legacy array; finally remove and
-persist deletion of the terminal sidecar. A failure between these steps is
-surfaced and the existing explicit `--rollback` finishes retirement only.
-If a legacy run has no sidecar, validate it and create its snapshot/terminal
-metadata under locks before retiring its unchanged array. Never downgrade
-a partially retired new-run journal to unverified legacy recovery.
-No-state means **neither** state artifact exists. Its output must not assert
-that lost historical data was restored.
-
-### MCP repair and external prerequisite
-
-**OP1: operator bootstrap before Ship claim.** The operator reviews backups
-and trusted executable provenance, repairs the five stale non-backlogit
-inventory rows plus selected backlogit path/pin, and registers the server in
-the active editor configuration. These are machine-local setup actions,
-not permission for Stage to edit configuration or for Ship to bypass claim
-attestation. OP1 must yield a successful initialize/tools/catalog exchange
-with the intended workspace before Ship starts.
-
-Use `.bin/mcp` for installed entrypoints/lockfile and the actual
-`kbdb-mcp-shim.cjs`. Select `.bin/backlogit.exe` only from independently
-verified provenance; an observed SHA-256 or `+dirty` version is not a trust
-anchor. Do not download or upgrade binaries, weaken verification, delete
-inventory rows to suppress errors, or migrate GSD acceptance policy.
-If provenance cannot be verified, OP1 remains blocked.
-
-Ship's U14 then produces the durable reviewed workspace inventory artifact;
-U15 produces/validates the registration recipe in `.mcp.json` and, only if
-the actual editor requires it, `.copilot/mcp-config.json`. Preserve other
-servers and use the schema that the chosen client and pinned server
-actually consume. Machine-local configuration may be ignored by Git:
-carry the exact sanitized recipe and verification receipt in U17 instead
-of force-adding it or assuming it travels with the shipment.
-
-The startup gate and full strict audit are different:
-
-* Require zero unchanged-inventory startup violations, verified selected
-  binary, MCP initialize/tools/list, and catalog root/storage/database
-  attestation through MCP, not a CLI substitute.
-* Run and report the full `mcp status --toolchain --strict` audit separately.
-  The observed 51 findings include 39 launcher-command and 2 launcher-path
-  findings; do not fix launcher code, relax scanners, or claim full audit
-  PASS in this shipment. Persist unresolved findings and explicit operator
-  disposition; if a selected execution gate requires them clear, halt
-  rather than bypass it.
-
-No production MCP server change is assumed. If current-source reproduction
-reveals a separate server defect, stop and request scope review rather
-than expand U14-U16 into implementation.
+Only U08 carries a canonical green-regression block: the exact existing
+`TestU228U19_EmptyMigrationCreatesNoState` selector and named PASS check.
+Every other optional block is absent, hence its frozen array is `[]`.
+Corrected old GREEN fixtures are verified by mandatory full-suite
+convergence after every wave, not discretionary loop widening.
 
 ## Implementation Units
 
-Every row is a distinct task under the existing covering chore. Titles are
-action-oriented; each row declares an executable acceptance outcome.
-Maximum per task: 2 files, 4 functions, 3 concrete test scenarios, 2 hours.
-File paths marked new are proposed files, not files Stage creates.
+All paths are relative to the repository. `C` = `./internal/core`,
+`L` = `./internal/cli`, `I` = `./tests/integration`.
+An asterisk on a task's old unit means that ID is reused for a necessary
+declaration or behavior slice, not retained as test-only work.
 
-Test tasks provide RED receipts before their matching code task; intermediate
-expected-red commits must be classified as such, never represented as a
-green release. Code tasks rerun those exact tests for GREEN and do not edit
-test files. If bounds cannot hold, stop for a separately approved split
-before editing another file or adding a fourth scenario.
+| ID | Unit | Purpose | Allowed files including harness | Class | Wave | Dependencies |
+| --- | --- | --- | --- | --- | --- | --- |
+| 002.008-T | U01* | Declare typed layout safety and result contracts | internal/core/migrate_queue.go; internal/core/migrate_queue_contract_test.go | ordinary declaration | 1 | none |
+| 002.009-T | U02 | Restrict and validate legacy artifact discovery | internal/core/migrate_queue.go; internal/core/migrate_queue_dry_run_recovery_test.go | ordinary behavior | 1 | none |
+| 002.010-T | U03* | Declare instance-local migration operation injection | internal/core/workspace.go; internal/core/migrate_queue_ops_contract_test.go | ordinary declaration | 2 | 002.008-T |
+| 002.011-T | U04 | Implement restrictive POSIX exclusive copy movement | internal/core/migrate_queue_permissions_unix.go; internal/core/migrate_queue_permissions_unix_test.go | ordinary behavior | 3 | 002.029-T |
+| 002.013-T | U06 | Persist exclusive compatible layout intent metadata | internal/core/migrate_queue.go; internal/core/migrate_queue_journal_test.go | ordinary behavior | 4 | 002.008-T,002.010-T,002.011-T,002.026-T,002.032-T,002.034-T |
+| 002.014-T | U07* | Apply journaled copy and interruption-safe source retirement | internal/core/migrate_queue.go; internal/core/migrate_queue_interrupt_test.go | ordinary behavior | 6 | 002.009-T,002.010-T,002.011-T,002.013-T,002.030-T,002.032-T |
+| 002.015-T | U08 | Report lock-held rehydration and truthful apply outcomes | internal/core/migrate_queue.go; internal/core/migrate_queue_result_test.go | ordinary behavior | 7 | 002.014-T |
+| 002.016-T | U09* | Refuse changed and missing rollback evidence | internal/core/migrate_queue.go; internal/core/migrate_queue_plan_test.go | ordinary behavior | 4 | 002.008-T,002.011-T,002.032-T |
+| 002.017-T | U10 | Reverse verified new-run copies without clobbering | internal/core/migrate_queue.go; internal/core/migrate_queue_recovery_success_test.go | ordinary behavior | 8 | 002.015-T,002.016-T |
+| 002.018-T | U11* | Recover authorized legacy current-byte states conservatively | internal/core/migrate_queue.go; internal/core/migrate_queue_legacy_test.go | ordinary behavior | 9 | 002.017-T |
+| 002.019-T | U12* | Declare command-local layout result observation key | internal/cli/migrate.go; internal/cli/migrate_layout_result_contract_test.go | ordinary declaration | 1 | none |
+| 002.020-T | U13 | Consume core apply results without duplicate rehydration | internal/cli/migrate.go; internal/cli/migrate_output_error_test.go | ordinary behavior | 8 | 002.015-T,002.019-T |
+| 002.023-T | U16 | Verify current-source MCP startup and binding evidence | tests/integration/data_safety_mcp_startup_test.go; docs/closure/228-S-002023-startup-receipt.md | verification-only | 13 | 002.024-T |
+| 002.024-T | U17 | Document conservative recovery and completed MCP bootstrap | docs/design-docs/legacy-queue-layout-recovery.md; docs/design-docs/workspace-mcp-inventory-repair.md | docs-only | 12 | 002.020-T,002.025-T,002.033-T |
+| 002.025-T | U18* | Retire verified rollback state with truthful pending receipts | internal/core/migrate_queue.go; internal/core/migrate_queue_platform_interrupt_test.go | ordinary behavior | 10 | 002.018-T |
+| 002.026-T | U19* | Keep empty apply and dry-run completely non-mutating | internal/core/migrate_queue.go; internal/core/migrate_queue_test.go | ordinary behavior | 1 | none |
+| 002.029-T | U22* | Declare POSIX copy seam before behavior harnessing | internal/core/migrate_queue_permissions_unix.go; internal/core/migrate_queue_unix_contract_test.go | ordinary declaration | 2 | 002.008-T |
+| 002.030-T | U23 | Refuse pending link materialization before layout intent | internal/core/migrate_queue.go; internal/core/migrate_queue_link_safety_test.go | ordinary behavior | 5 | 002.009-T,002.010-T,002.013-T |
+| 002.031-T | U24* | Declare Windows copy seam before behavior harnessing | internal/core/migrate_queue_permissions_windows.go; internal/core/migrate_queue_windows_contract_test.go | ordinary declaration | 2 | 002.008-T |
+| 002.032-T | U25 | Preserve Windows DACL during exclusive copy creation | internal/core/migrate_queue_permissions_windows.go; internal/core/migrate_queue_permissions_windows_test.go | ordinary behavior | 3 | 002.031-T |
+| 002.033-T | U26* | Emit truthful rollback errors and no-state summaries | internal/cli/migrate.go; internal/cli/migrate_layout_rollback_output_test.go | ordinary behavior | 11 | 002.025-T |
+| 002.034-T | U27* | Refuse every outstanding migration state reuse | internal/core/migrate_queue.go; internal/core/migrate_queue_reuse_regression_test.go | ordinary behavior | 1 | none |
 
-| Unit | Title | Domain | Files | Functions | Scenarios | Depends | Outcome and acceptance |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| U01 | Characterize legacy migration source folder boundaries | tests | internal/core/migrate_queue_safety_test.go (new) | 3 | 3 | none | RED fixtures prove valid legacy tasks move, templates remain unchanged, and reconcile/report Markdown remains unchanged; no real workspace |
-| U02 | Restrict migration discovery to legacy artifact folders | code | internal/core/migrate_queue.go | 4 | 0 | U01,U19,U21 | U01/U19/U21 GREEN; explicit allowlist plus supported artifact validation; excluded bytes untouched and invalid candidate refuses all moves |
-| U03 | Characterize destination collision and clobber refusal | tests | internal/core/migrate_queue_collision_test.go (new) | 3 | 3 | none | Existing occupied target remains GREEN; A/a planned collision and late exclusive-create collision expose RED; both originals preserved |
-| U04 | Implement contained exclusive copy migration movement | code | internal/core/migrate_queue_move.go (new); internal/core/migrate_queue.go | 4 | 0 | U03,U18,U24 | Collision, destination-flush, and permissions harness GREEN; case-fold preflight and exclusive restrictive copy refuse replacement; durable pathname/identity proof precedes source removal |
-| U05 | Characterize persistent migration intent and repeat refusal | tests | internal/core/migrate_queue_journal_test.go (new) | 3 | 3 | none | RED for pre-move intent, outstanding-state repeat refusal, and empty rerun preserving the first run state |
-| U06 | Persist compatible layout intent and progress metadata | code | internal/core/migrate_queue_journal.go (new) | 4 | 0 | U05 | Legacy array retained; versioned sidecar validates contained hashes; exclusive reservation and durable persistence never overwrite outstanding state |
-| U07 | Characterize interrupted apply durability boundary outcomes | tests | internal/core/migrate_queue_interrupt_test.go (new) | 3 | 3 | U06 | RED for intent-only both-present without ownership, interruption after durable copy confirmation, and interruption after source removal; journal and exact bytes remain inspectable |
-| U08 | Integrate journaled fail closed layout apply sequence | code | internal/core/migrate_queue.go; internal/core/migrate_links.go | 4 | 0 | U02,U04,U06,U07,U23,U27 | Apply-specific U05/U07/U23/U27 GREEN; rollback cases remain RED until U10; intent precedes destruction; accurate applied/indeterminate state; no-state empty apply writes nothing; link preservation/reindex stay lock-held |
-| U09 | Characterize rollback conflict and missing file refusal | tests | internal/core/migrate_queue_rollback_safety_test.go (new) | 3 | 3 | U08 | RED for changed destination, missing-both pair, and occupied original; refusal preserves evidence and byte-identical files |
-| U10 | Implement verified idempotent layout rollback recovery | code | internal/core/migrate_queue.go; internal/core/migrate_queue_journal.go (new) | 4 | 0 | U09,U11,U18,U20,U22 | Recovery predecessors GREEN; explicit rollback verifies identity/hash and authorized routes, refuses ambiguity, reverses safely, and durably retires terminal state in array-first order |
-| U11 | Characterize legacy compatibility and unauthorized recovery refusal | tests | internal/core/migrate_queue_legacy_test.go (new) | 3 | 3 | U08 | RED before U10: unambiguous legacy reversal preserves current bytes; source-only observations are non-destructive; well-formed unauthorized journal pair refuses without overwrite |
-| U12 | Characterize layout CLI authorization and failure summaries | tests | internal/cli/migrate_data_safety_test.go (new) | 3 | 3 | U08,U10 | Three cases: flag-off refusal; dry-run immutability; injected apply failure is nonzero without success summary; rollback failure output covered by U26 |
-| U13 | Surface truthful layout CLI failure and noop outcomes | code | internal/cli/migrate.go | 2 | 0 | U11,U12,U26 | U12/U26 GREEN; no new flags; preserve source-import and workspace-dir dispatch; use core lock-held link/index result rather than post-intent CLI rewriting |
-| U14 | Reconcile verified workspace MCP inventory path pins | config | .backlogit/toolchain.yaml | 0 | 0 | none | After OP1, approved contained paths/pins replace stale rows; five startup blockers clear without removing checks; provenance and remaining strict findings recorded |
-| U15 | Register verified backlogit server for active clients | config | .mcp.json; .copilot/mcp-config.json (only if active) | 0 | 0 | U14 | Active client consumes preserved-server registration with explicit workspace binding; ignored recipes travel in U17; actual MCP attachment succeeds |
-| U16 | Verify pinned MCP startup and served root attestation | tests | tests/integration/data_safety_mcp_startup_test.go (new) | 3 | 3 | U14,U15 | Current-source invalid inventory refuses; valid pinned fixture initializes/lists tools and attests catalog root; wrong workspace binding refuses; live verification only after OP1 |
-| U17 | Document safe layout recovery and MCP bootstrap | docs | docs/design-docs/legacy-queue-layout-recovery.md (new); docs/design-docs/workspace-mcp-inventory-repair.md (new) | 0 | 0 | U13,U16,U18 | Reviewed runbooks name operator bootstrap, backups, opt-in, legacy limits, journal preservation, strict audit residuals, and separate schema-2 sequencing |
-| U18 | Characterize cross platform copy and rollback interruptions | tests | tests/integration/data_safety_layout_test.go (new) | 3 | 3 | none | RED before U04/U10; manually constructed fixtures require no apply implementation; three cases: destination-parent flush failure keeps source; array/sidecar retirement interruption retries cleanup only; nonterminal orphan sidecar refuses; rerun Windows/Linux GREEN |
-| U19 | Align empty migration and dry run fixtures | tests | internal/core/migrate_queue_test.go; internal/core/migrate_queue_dry_run_recovery_test.go | 3 | 3 | none | Update obsolete empty-run state-creation expectation and invalid dry-run fixture; explicit negative malformed-candidate behavior; RED where current behavior violates safety |
-| U20 | Align missing file rollback success expectations | tests | internal/core/migrate_queue_plan_test.go | 2 | 2 | none | Revise both existing missing-both success tests (lines 78 and 109) to require refusal and retained evidence; no test omitted; CLI output isolated in U26 |
-| U21 | Characterize invalid admitted artifacts before movement | tests | internal/core/migrate_queue_validation_test.go (new) | 1 | 1 | none | RED valid-plus-invalid admitted candidate fixture proves whole-plan zero movement and unchanged bytes |
-| U22 | Characterize successful and ambiguous layout recovery states | tests | internal/core/migrate_queue_recovery_success_test.go (new) | 3 | 3 | U08 | RED before rollback code: new-run destination-only reversal; owned full-copy-both rollback; unambiguous legacy destination-only snapshot/reversal |
-| U23 | Characterize link materialization and rollback hash boundaries | tests | internal/core/migrate_queue_link_safety_test.go (new) | 2 | 2 | none | RED pending database-only links refuse before intent; healthy layout apply leaves raw bytes equal to captured journal hashes; immediate reversal is verified separately by U22 |
-| U24 | Preserve restrictive platform copy access security metadata | code | internal/core/migrate_queue_permissions_windows.go (new); internal/core/migrate_queue_permissions_unix.go (new) | 4 | 0 | U25 | U25 GREEN; restrictions applied before bytes; Windows DACL and POSIX mode preserved with bound handles; unsupported metadata fails closed |
-| U25 | Characterize restrictive copy permissions and metadata refusal | tests | internal/core/migrate_queue_permissions_windows_test.go (new); internal/core/migrate_queue_permissions_unix_test.go (new) | 3 | 3 | none | Three total RED scenarios: Windows tighter source DACL never broadened; POSIX restrictive source mode never broadened; metadata-application failure writes no artifact bytes |
-| U26 | Characterize rollback failure and no state summaries | tests | internal/cli/migrate_layout_rollback_output_test.go (new) | 2 | 2 | U10 | Two RED cases before U13: rollback error is nonzero without restoration success text; neither-state no-op does not promise historical restoration |
-| U27 | Align all repeated migration state reuse expectations | tests | internal/core/migrate_queue_reuse_regression_test.go | 3 | 3 | none | Revise all three existing success tests (lines 15,40,60) to require subsequent-run refusal and preservation of the first state/files; no implicit consolidation or omitted test |
+### Required Scenarios and Outcomes
 
-## Dependency Graph
+* **U01:** three AST assertions cover typed report fields, typed sidecar/
+  copy/operation records and context-first rollback-result declaration.
+  They compile without missing identifiers and assert missing shapes.
+  Declare `RehydrationAttempted bool`, `ArtifactsRehydrated int`,
+  `RehydrationError error`, `RollbackOutcome string` on MigrationReport.
+  Declare `RollbackMigrationWithReport(context.Context,*Workspace)
+  (*MigrationReport,error)` and
+  `writeMigrationIntent(context.Context,*Workspace,[]migrationStateEntry)
+  (*migrationLayoutState,error)` with inert non-I/O refusals; do not wire
+  either into existing callers yet. Also declare
+  `MigrateFlatToHierarchicalContext(context.Context,*Workspace,bool)
+  (*MigrationReport,error)` without wiring. U07 implements it and retains
+  the old signature as a compatibility wrapper. The signature AST
+  scenario checks all three declared callable seams.
+  No copy/rehydrate/recovery behavior lands in this unit.
+* **U02:** three behavior functions cover valid legacy artifacts alongside
+  unchanged templates/reports/logs; valid-plus-unsupported or malformed
+  admitted artifact whole-plan refusal; and conservative case-fold planned
+  collision. Preserve occupied-target, raw bytes, containment and
+  symlink/reparse controls. Correct A26's invalid raw Markdown fixture to
+  a valid stamped task without weakening its snapshot assertions or old
+  function name. The new U02 functions must still be genuinely RED.
+* **U03:** one AST function declares `layoutMigrationOps
+  *migrationLayoutOps` on Workspace, without default wiring or I/O.
+  The typed record was declared by U01. No global mutable hook.
+  A discarded compile-time-only function literal references this private
+  field without invocation, so intermediate static analysis sees it used.
+* **U04/U25:** exactly three concrete scenarios per native platform cover
+  restrictive exclusive creation; access
+  metadata application failure before bytes; and destination-parent flush
+  failure retaining source. Windows additionally proves a tighter source
+  DACL is not broadened; POSIX proves restrictive modes and mandatory
+  parent/created-ancestor fsync. Assertions directly invoke the seam
+  already declared by U22/U24 and verify callback phases. Late occupied
+  destination belongs to U07's race scenario, not a fourth case here.
+  U04 uses OP2's qualified workspace-contained native POSIX fixtures.
+  Their package-core harness files also expose the same pure test-only
+  `MigrationFixtureIdentityForTest(context.Context,*os.File)(string,error)`
+  bridge to the private native helper for U09's existing core_test package.
+  This bridge is not production API. Use natural `!windows` selection in
+  U04's `migrate_queue_permissions_unix_test.go` and `_windows_test.go`
+  selection for U25, so the bridge exists on both target families.
+* **U06:** three functions call already-declared writeMigrationIntent and prove
+  exclusive compatible array plus complete typed sidecar intent;
+  outstanding/corrupt/null/empty state refuses replacement; and interrupted
+  intent persistence leaves inspectable evidence and no movement. New
+  internal helpers may implement this API, but no untested new seam.
+  Existing writeMigrationState and its old post-move caller remain
+  untouched until U07 replaces that call. Do not break intermediate
+  full-suite convergence by requiring pre-move source identity from an
+  old after-rename call.
+  The outstanding-intent lifecycle scenario FIRST successfully creates
+  intent through that SAME writer, THEN verifies its second call refuses
+  with byte-identical evidence. It cannot pass against U01's inert refusal.
+  The interrupted-intent scenario similarly proves the writer reached the
+  selected persistence boundary, not an immediate unrelated error.
+* **U07:** three concrete scenarios prove a late exclusive-create collision
+  with complete durable intent already present; interruption after copy confirmation retains both
+  owned copies; and interruption after source removal retains a moved
+  receipt. In the first fixture, cancelled-before-intent is a preflight
+  step before that same authorized run reaches the race boundary.
+  The copy-confirmed fixture includes cancellation at its copy boundary.
+  Use the caller-context API and instance callbacks.
+  Stop at first failure with accurate counts and
+  not-applied/indeterminate classification. No link rewrite after hashing.
+* **U08:** three genuinely behavioral functions, BEFORE implementation,
+  prove exactly one lock-held rehydration populates report count; injected
+  rehydrate error returns report/error with preserved moved bytes and no
+  success claim; and raw moved bytes equal sidecar hashes while the empty
+  apply control remains no-op. Injection is instance-local and asserts
+  it was invoked. The third function also requires
+  RehydrationAttempted/count so it is RED before U08, not an already-GREEN
+  hash-only test. The canonical green-regression array additionally
+  executes the exact `TestU228U19_EmptyMigrationCreatesNoState` selector
+  and named PASS guard at task completion and wave convergence.
+* **U09:** exactly three concrete scenarios in the existing plan fixture
+  file cover changed destination and both old missing-file cases.
+  Revise both old missing-file success tests
+  to named U09 refusal tests retaining files/state. Preserve null/empty
+  legacy controls inside the first revised function as non-destructive
+  observations. Existing occupied-source refusal remains a GREEN
+  control, not another RED scenario. Owned/unowned classification belongs
+  to U10's full-copy state-transition fixture. Omit neither old test.
+  Changed-copy fixtures use real handle identity from completed platform
+  helpers, not invented identity values or an unimplemented seam.
+* **U10:** three behavior functions prove verified destination-only
+  reversal; owned full-copy-both recovery; and truthful no-state report.
+  The full-copy fixture first proves an unowned intent copy refuses with
+  exact `ownership unconfirmed`, then supplies genuinely handle-captured
+  owned metadata for that SAME copy and proves safe recovery. No identity
+  is guessed or inferred from its bytes.
+  Implement the already-declared context-first result API; the old
+  RollbackMigration signature delegates without changing callers.
+  Reverse with the same exclusive-copy/identity protocol, never overwrite.
+* **U11:** one named lifecycle function has three concrete scenarios,
+  starting with successful authorized legacy destination-only
+  current-byte snapshot/reversal; source-only refusal retaining evidence;
+  and well-formed unauthorized routes retaining evidence. No historical
+  hash or successful original movement is invented.
+  The successful snapshot is a required fatal prerequisite before the two
+  refusal controls, so the named function cannot pass against an inert
+  or generic-refusal predecessor.
+* **U12:** one AST function declares `LayoutResultObserverKey struct{}`.
+  No observer invocation or CLI behavior lands. U13's tests use the
+  command context with this key, not a mutable global.
+* **U13:** one named behavior function has three concrete scenarios covering authorization/preview controls
+  followed by count consumption through a command-local observer which
+  changes the core result to a distinct count; observer/result error
+  nonzero without success text; and no post-core materialization/rehydrate
+  while preserving count/output-writer errors. AST call checks supplement,
+  never replace, runtime assertions. Source-import and workspace-dir
+  routes remain unchanged. Its existing `cli_test` file uses U12's
+  exported typed context key. During harness preparation, repair
+  `TestMigrateCommand_SummaryWriteFailureStillRehydrates` to use a valid
+  NONEMPTY legacy artifact. Retain the fail-first writer and both
+  output-error/rehydration assertions; no third test file or weakening.
+  Propagate `cmd.Context()` into the context-first core apply API.
+* **U16:** three new GREEN functions verify invalid inventory refusal;
+  current-source fixture initialize/tools/catalog/database-root binding;
+  and wrong-root refusal. Build the fixture image from this tree, not the
+  installed release alone. New receipt and tests are the deliverable.
+  No assertions are scaffolded RED and no production/config change.
+  The positive guard builds a fresh exclusive current-source image and
+  checks its embedded VCS revision/build information against that current
+  tree. It emits one `U16_CURRENT_SOURCE:` JSON observation with current
+  build revision, production objects and protocol outcomes. The command
+  compares those objects against its OWN source window. No unverified
+  fixture-image digest is published in the receipt; installed release
+  image hash remains independently checked.
+* **U17:** both absent runbooks become content-verified documents. Cover
+  backups and separate destructive approval; opt-in; array/sidecar
+  preservation; ambiguous/legacy limits; never-created destination
+  receipt; OP1/PR687/v1.14.0 facts; active-client registration recipe; 47
+  historical strict findings; separate 227-S sequencing; monitoring and
+  rollback owner/window. Do not imply clean full audit.
+  The content gate requires explicit legacy source-only refusal with no
+  terminal metadata; never-created recovery for verified new-run intent
+  only; and verified-terminal-only orphan retirement, rejecting contrary
+  guidance. Date OP2's Stage absence to `2027-01-02T04:47:25Z`; separately
+  require actual observed qualified-mount execution evidence when Ship
+  eventually creates the runbook. Do not present that historical absence
+  as an unconditional future status.
+* **U18:** three behavior functions prove a mixed moved/never-created
+  rollback obtains truthful receipts without inventing destination
+  identity; interruption after terminal receipt/array removal retries
+  retirement only; and orphan classification permits ONLY a verified
+  terminal receipt to retire. The third fixture first proves nonterminal
+  refusal, then transitions that same manually observed fixture to a
+  verified terminal receipt and requires retirement-only success; generic
+  refusal is not GREEN. Manual
+  fixtures and instance phase hooks deterministically reach boundaries.
+* **U19:** rename only the obsolete empty state-creation assertion to
+  `TestU228U19_EmptyMigrationCreatesNoState`; require neither journal nor
+  queue creation. Preview immutability is a control inside that SAME
+  genuinely RED function, not a separately named RED function.
+  Preserve existing nonempty apply/rollback/preview controls.
+* **U22/U24:** one AST function each parses its named platform source
+  and asserts the same context-first migrationCopyFile signature and
+  `migrationFileIdentity(context.Context,*os.File)(string,error)`. It
+  compiles on either host without importing the platform symbol.
+  The declaration's inert refusal is not wired into migration.
+  Native behavior follows U04/U25, respectively.
+* **U23:** one composite behavior function proves DB-only links needing
+  materialization refuse before state/files change, then proves the
+  already materialized healthy control leaves raw link bytes unchanged.
+  The named function is RED on the missing preflight before implementation;
+  the healthy control alone is not sold as a new RED deliverable.
+  Query under existing locks; do not change source-import's maintenance
+  function or add another production file.
+* **U26:** two new behavioral functions cover no-state output without
+  historical restoration claim and actual core outcome/count consumption.
+  Rollback error/no-success is a control inside the second function,
+  not a separate already-GREEN test-only task. Use core's result API,
+  not a racy CLI existence check.
+* **U27:** revise/rename ALL three old reuse-success functions to
+  `TestU228U27_LaterMovePreservesLegacyState`,
+  `TestU228U27_CompletedStateRetainsArchivedHistoricalTarget`,
+  `TestU228U27_LegacyCompletedStateRefusesReuse`. Each subsequent live
+  apply refuses, preserves first state/files byte-for-byte and performs
+  no consolidation. No old contradictory function survives.
 
-U01 + U19 + U21 -> U02; U25 -> U24; U03 + U18 + U24 -> U04.
-U05 -> U06 -> U07.
-U02 + U04 + U06 + U07 + U23 + U27 -> U08 -> U09.
-U08 -> U11 and U22; U18 is a root test predecessor.
-U09 + U11 + U18 + U20 + U22 -> U10.
-U08 + U10 -> U12; U10 -> U26.
-U11 + U12 + U26 -> U13.
-OP1 is an external pre-claim prerequisite, not a fabricated backlog edge.
-U14 -> U15; U14 + U15 -> U16.
-U13 + U16 + U18 -> U17.
+## Typed Copy and Journal Design
 
-Create explicit `blocks` edges for every listed task dependency. The
-shipment manifest places the covering chore first, followed by tasks in
-topological order. Only harvest-returned IDs may be added.
+The typed declarations live in U01's existing production file. Copy
+signature in each platform declaration is:
 
-Suggested ordered units:
-U01, U03, U05, U14, U18, U19, U20, U21, U23, U25, U27, U02, U06, U07,
-U24, U04, U08, U09, U11, U22, U10, U12, U26, U13, U15, U16, U17.
-There are 27 tasks, zero subtasks, and an upper planning estimate of
-54 human-equivalent hours; no individual task may exceed 2 hours.
+```text
+migrationCopyFile(ctx context.Context, root *os.Root,
+  sourceRel string, destinationRel string, ops migrationCopyOps)
+  (migrationCopyReceipt, error)
+```
 
-## Decisions and Rationale
+`migrationCopyReceipt` carries source SHA-256, handle-derived source and
+destination identities, source mode and destination-relative path.
+`migrationCopyOps` carries typed context-first permission, parent-sync and
+observer callbacks; `migrationLayoutOps` carries typed Copy, Phase and
+Rehydrate callbacks. Do not use stringly typed maps or a mutable global.
+Observer phases are `array-reserved`, `sidecar-durable`,
+`before-exclusive-create`, `destination-created`,
+`before-copy`, `copy-confirmed`, `source-removed`,
+`terminal-receipt-durable`, `array-removed`.
+Ownership must be durably persisted at destination-created BEFORE bytes.
+Platform behavior also implements the already-declared handle identity
+helper. U06 depends on BOTH platform behavior tasks before recording
+source identity; it cannot invent identity from FileInfo or an unavailable
+helper. A journal from an unsupported identity platform refuses recovery.
 
-* Keep the flag disabled by default; fixing defects is not enablement
-  authorization.
-* Preserve `.migration-state` arrays and isolate new metadata in a sidecar
-  to avoid repeating the compatibility regression recorded in 224-S.
-* Choose exclusive-copy/no-clobber semantics over replacement rename.
-* Use explicit rollback, not automatic resume or journal cleanup.
-* Refuse ambiguous recovery; never manufacture a successful restoration
-  receipt from missing evidence.
-* Keep one coordinated chore/shipment and isolate task domains.
-* Declare `dag-root`; `224-S` is informational source provenance only.
-* Preserve all held schema work and sequence this repair before `227-S`.
+Allowlist historical features/tasks/bugs/subtasks/chores/epics/spikes/
+deliberations only. Validate supported artifact kind/ID/schema, clean
+contained regular paths, unique nonoverlapping endpoints and conservative
+Windows aliases. Reject unknown folders and whole-plan invalid candidates.
+Use handle-anchored exclusive creation, hash/identity rechecks and
+restrictive access before bytes. Never use replacement rename as no-clobber.
+Check context before mutations and between copy/hash/sync boundaries.
+Keep source until destination bytes, parent persistence and ownership
+receipt are durable. After unlinking an apply source, flush its parent
+BEFORE recording moved; after unlinking a rollback destination, flush
+that parent BEFORE terminal verification/evidence retirement. On failure
+retain the journal, finish accurate accounting and surface wrapped
+ErrWriteIndeterminate; never blind-compensate. U07's source-removed
+scenario and U10/U18's existing reversal/retirement scenarios exercise
+these boundaries. Windows directory persistence is best-effort and
+must be reported, not advertised as POSIX durability.
+
+Keep the historical `.migration-state` array exactly `{from,to}` pairs.
+New `.migration-state.meta` is layout-only, not 227-S's schema journal.
+Reject unknown/duplicate JSON keys and mismatched inventories.
+
+| Root key | Type/value |
+| --- | --- |
+| version | Integer 1 |
+| run_id | 32 lowercase hex characters |
+| phase | applying / applied / rolling-back / rolled-back |
+| proof | new-run / legacy-current-bytes |
+| entries | Exact ordered counterpart of the unchanged legacy array |
+
+| Entry key | Type/validation |
+| --- | --- |
+| from, to | Clean authorized root-relative source and exact queue path |
+| expected_sha256 | 64 lowercase hex characters |
+| source_mode | Integer permission bits |
+| source_identity | Handle-derived identity; empty only for legacy snapshot |
+| destination_identity | Handle-derived new-run ownership or authorized legacy-current-byte snapshot; otherwise empty |
+| phase | intent / destination-created / copy-confirmed / moved / rollback-intent / rolled-back |
+| destination_created | Boolean new-run ownership flag; false for legacy snapshots which cannot prove historical creation |
+| restored_source_identity | Empty until verified reversal/observation |
+| restored_sha256 | Empty until verified reversal/observation |
+
+Identity is `posix:<device>:<inode>` or `windows:<volume>:<file-index>`,
+obtained from an open handle and verified against its pathname.
+Hash equality alone is NEVER ownership.
+
+### Never-Created Destination and Retirement
+
+For new-run `intent` with `destination_created: false`, source present
+with matching identity/hash, and destination absent, explicit rollback
+records `rolled-back`, `destination_created: false`,
+`destination_identity: ""`, and the VERIFIED source identity/hash as the
+restored receipt. This is a non-mutating observation; it does not invent
+destination identity or historical movement. It is valid alongside
+actually moved entries in one terminal sidecar.
+
+If a destination is present without proven creation ownership, including
+an identical copy, refuse with **`ownership unconfirmed`** and retain it.
+Created/copy-confirmed/moved entries require a nonempty destination
+identity. Once created, the boolean is never cleared. A truthful terminal
+receipt may retain that identity after reversal/removal.
+Legacy source-only cannot prove that a present source is the restored
+original: REFUSE and retain its array/evidence, without creating terminal
+metadata or retiring anything. Only verified new-run intent may use the
+never-created destination terminal observation above.
+
+For authorized legacy destination-only snapshots, proof is
+`legacy-current-bytes`, `destination_created: false` (no historical
+creation claim), but destination_identity is the NONEMPTY handle-derived
+current snapshot identity. Only rollback-intent/rolled-back entry phases
+are permitted for that proof. Actual reversal must produce verified
+restored source identity/hash before terminal retirement. This exception
+is distinct from new-run false/empty ownership and never permits a
+source-only legacy terminal receipt.
+
+Durably persist terminal rolled-back metadata after every entry verifies;
+remove and persist the unchanged array; remove and persist the terminal
+sidecar last. Array-absent terminal metadata permits retirement-only retry.
+Array-absent nonterminal metadata refuses. Missing-both/changed/unauthorized
+states preserve evidence. No state means neither file exists, not proven
+historical restoration. No automatic resume or cleanup command is added.
+
+## Closed Exempt Set and Evidence Contracts
+
+The exact closed exempt set is **{002.023-T, 002.024-T}**.
+Both require the `harness-exempt` label, no `harness-ready` label and one
+canonical block copied from shipped 221.006-T..221.008-T grammar:
+
+```text
+harness_exemption_class: <verification-only or docs-only>
+harness_exemption_reason: <one concrete nonempty line>
+harness_owner: none
+exempt_verification_command: <exact runnable PowerShell command>
+exempt_precondition: must-fail-before-deliverable
+```
+
+No sixth owner key, placeholder command or new RED is allowed. Full
+commands are in the proposed task contracts. Missing files/content
+return nonzero before work; valid completion prints that task's exact
+`EXEMPT_VERIFY_OK:<id>` immediately before exit 0. An unmarked exit 0,
+vacuous test or empty delta halts. Commands perform content/read-only
+checks and the shipped source docs-lint entrypoint, never setup mutation.
+The exact reviewed candidate projection and full commands are preserved
+as non-executable planning text in
+`docs/memory/2027-01-02/stage-228-restructure-projection.md`; no live task
+body has been amended on this unapproved gate.
+
+After creating only named new deliverables, Ship explicitly runs
+`git add --intent-to-add -- <the two exact task files>` BEFORE the
+working-tree delta/content gate. This does not commit or stage their
+content and does not move the Commit step ahead of its gate.
+P-002.4/build-feature inspect staged AND unstaged content; intent-to-add
+makes new files visible to the prescribed working-tree diff. Normal full
+staging/commit remains AFTER all quality gates. This bounded task-local
+producer precondition resolves the default untracked-file omission without
+a harness edit or empty-delta waiver. If unsupported, halt/report that
+reachable limitation rather than accepting an invisible addition.
+
+### Startup Receipt and Independent Tested-Source Binding
+
+U16's receipt contains one JSON fence, not keyword prose. Required fields:
+`shipment`, `task`, `observed_at_utc`, `tested_revision`,
+`production_trees`, `installed_binary_sha256`,
+`inventory_sha256`, `pinned_version`, `provenance_reference`,
+`workspace_root`, `storage_root`, `database_file`,
+`initialize_exit_code`, positive `tools_count`, `startup_violations`,
+`catalog_snapshot`, exactly one `database_rows` main entry and
+`registration_recipe`.
+
+Parse an anchored RFC3339 UTC timestamp, not a trailing `Z` alone.
+Validate object/array/scalar types BEFORE comparing fields. All compared
+paths, IDs and names are strings, counters are integers, and the recipe's
+exact keys are server/command/args. Collection coercion is not evidence.
+The current source observation also has typed integer protocol outcomes.
+
+`production_trees` is the exact object with keys `cmd`, `internal`,
+`go.mod`, `go.sum`, each the Git object ID independently obtained from
+the current HEAD. U16 may change only its integration test/receipt, so
+these production objects stay unchanged through its own commit.
+The command captures them independently BEFORE the current guard run,
+enumerates the COMPLETE recursive HEAD production inventory and requires
+exact index path/mode/blob membership, including every expected file,
+requires raw source-file hashes and index modes to equal HEAD blobs,
+rejects assume-unchanged/skip-worktree/conflicted entries and EVERY
+untracked production input INCLUDING ignored files, validates
+the receipt against them, reruns all three named GREEN functions, then
+captures them AFTER and requires equality. It also resolves the receipt's
+tested revision to the exact same four production objects. A merely
+resolvable historical revision is insufficient. The current positive
+guard's fresh fixture build information identifies its current build
+revision, and its `U16_CURRENT_SOURCE:` production objects match the
+command's OWN before/after window. The earlier receipt revision resolves
+to those same objects. No syntactic fixture-image digest claim is
+published or accepted. Raw/blob/index and complete untracked checks repeat
+AFTER the guards; dirty or masked production source refuses.
+Guard and fixture builds use the same child-local `GOENV=off`,
+`GOWORK=off`, `GOTOOLCHAIN=local` environment. Reject nonempty inherited
+GOFLAGS, overlay/modfile/toolexec/tag overrides, an unverified vendor
+directory and a GOMOD that is not this workspace's go.mod.
+Verify module-cache integrity with the read-only `go mod verify` command.
+No global Go configuration is changed and no toolchain install is allowed.
+
+Current HEAD may advance for the evidence-only commit without changing
+the four production objects. Do not demand current HEAD equal the older
+tested revision after that commit, and do not let the receipt choose the
+objects the verifier compares against.
+
+Validate the active client's sanitized server stanza without printing
+other servers/env/secrets. Recipe command must equal the actual contained
+backlogit command. Args must be a typed string array of exactly
+`["mcp","--cwd",<canonical workspace root>]`, in that order. Reject
+duplicates, unknown/extra arguments, `--cwd` without its following root,
+wrong types and wrong root. Compare every ordered element against the
+actual active `.mcp.json` backlogit stanza and U17's sanitized JSON recipe.
+If another active client is required, absence of its independently
+confirmed recipe is a blocker; do not guess or modify its configuration.
+
+U16's pre-work command fails immediately because its receipt/new guard
+does not exist; U17's command fails because both required runbooks do not
+exist. Stage statically confirms those absences, but does not run tests
+or the source doc linter.
+
+## Dependency Graph and Shipment Amendment
+
+The table's dependencies are the complete proposed internal `blocks` set.
+No outside shipment edge is added or changed. Compute Kahn waves from
+the exact shipment task members, never from all children of 002-C.
+Parent 002-C is first; stable ID order within each wave.
+
+Retire exactly **002.012-T, 002.021-T, 002.022-T, 002.027-T,
+002.028-T**. Their scenarios/contracts are absorbed into U01/U06,
+U16/U17, U09 and U02 respectively. All remaining old test-shaped IDs
+are reused as bounded ordinary declaration/behavior slices.
+Governed retirement: append traceability comment, remove from queued
+228-S with reason, remove obsolete dependency edges, move to rejected
+and archive through backlogit. Never mark retired work implemented/done,
+delete files, hand-edit status or force gates. If the installed archive
+operation rejects a valid rejected terminal, halt and report its
+documented alternative; never silently leave a queued sibling blocking
+closure. No superseded queued/active child may remain under 002-C.
+
+Rewrite entire live task descriptions, acceptance and implementation
+notes through backlogit, replacing all old red/exempt blocks and stale
+OP1/config/no-test-edit instructions. Existing frontmatter source/plan
+references remain valid because the canonical path is unchanged.
+Apply the reviewed graph through dep remove/add; reorder 228-S as an
+exact permutation of parent plus these 22 tasks. Read back manifest,
+all task statuses, contract census and dependencies.
+
+### Ship Mechanical Walk
+
+* **Step 2/2a:** 20 ordinary tasks enter needs-harness; two exact exemptions
+  enter static intake. All declaration tasks are ordinary. No nonexistent
+  owner, closed-set omission or fabricated harness label.
+* **Step 3:** S has 23 members; M has exactly 22 task artifacts, excluding
+  002-C. Red mapping and all open-red sets are empty. Optional green
+  arrays are absent -> `[]`, except U08's exact empty-apply guard.
+  Read live status catalog/mapping; acyclic
+  dependency table determines thirteen waves. The historical scheduler replay
+  previously reported WAVE_SIM_OK; Ship must run the current required
+  read-only replay. Stage has not rerun that test simulation.
+* **Step 4.0:** queued members only; no preexisting active start is created.
+  Fresh snapshots and MCP-only served-root/database attestation remain
+  mandatory. Same branch/worktree for every wave.
+* **Step 4.1:** exemptions must fail pre-work and capture their own
+  exempt_baseline_sha; ordinary tasks skip that path. No task requires
+  the missing red_baseline_sha capture step.
+* **Step 4.2:** own anchored scoped command, `wave_scoped: true`,
+  frozen green array (U08's exact empty check, otherwise `[]`),
+  sibling-red selectors only. No open red.
+  Declaration harnesses reference no missing symbol. Shared core package
+  compiles all files; distinct test/helpers and instance fixtures prevent
+  sibling compile/init contamination. U04/U18 use the registered same-tree
+  Linux runtime, blocked until qualified contained POSIX fixtures (OP2).
+* **Step 4.5:** ordinary tests must be GREEN; exempt deltas are nonempty
+  and limited to named new tests/evidence or docs. No source/config
+  modification is permitted for either exemption.
+* **Step 4.6:** every wave runs compile/vet/lint/format, declared commands,
+  and the UNFILTERED full repository suite. Never defer it: open red is
+  always empty. Failures outside own/sibling selectors are real failures.
+  Preserve old GREEN fixture checks and operational closure evidence.
+
+22 tasks exceed Ship's **20 tasks attempted per session** limit.
+This design does not waive it. Ship must checkpoint and halt at the
+limit, and the operator/Orchestrator must explicitly resume that same
+shipment/cursor under Ship's owner-exclusive recovery contract.
+No parallel shipment, branch, worktree or automatic resume is authorized.
+Total upper planning estimate: **44 human-equivalent hours**, not one
+reliable 44-hour agent task.
 
 ## Risks and Caveats
 
-| Risk | Mitigation |
-| --- | --- |
-| Partial copied destination exists after interruption | Preserve source and journal; verified rollback only; unknown partial copies require operator reconciliation |
-| Identical late-created destination mistaken for owned copy | Durable handle-derived object identity, phase matrix, intent-only ambiguity refusal |
-| Copied pathname lost despite file Sync | Destination-parent/created-ancestor persistence before source removal, independent of optional durability settings |
-| Copy broadens access permissions | Restrictive creation and preserved platform security metadata before any bytes; unsupported metadata refuses |
-| Post-apply link materialization changes hashes | Read-only preflight refusal; preservation/reindex remains lock-held and cannot rewrite artifacts after intent |
-| Windows durability cannot match POSIX directory fsync | State platform limitation and indeterminate receipt; require Windows and Linux evidence |
-| Journal sidecar/legacy array diverge | Validate run/path inventory pairing before all writes; mismatch retains both files |
-| Existing ordinary writers alter pending migration files | Operator stops writers; hash-based recovery refuses drift; no new global schema gate |
-| Legacy state cannot attest historical contents | Preserve current destination bytes and report the limitation; refuse ambiguous pairs |
-| Dirty installed image has unknown provenance | Operator verifies an authorized image; no hash blessing or upgrade |
-| MCP bootstrap is required before claim | OP1 explicitly operator-owned; no CLI attestation substitute or claim bypass |
-| Full strict audit remains non-clean | Separate 51-finding audit from five startup blockers; halt if a required execution gate rejects it |
-| Task exceeds bounded scope | Stop for re-decomposition before adding files/functions/scenarios |
-| Shared CLI route conflicts with 227-S | Execute safety repair first; later owner rebases and runs both route matrices |
+* Linux Go is absent; U04 uses Windows Go cross-compilation and the
+  registered same-tree Linux runtime. Cross-compile/execute remain
+  unverified. OP2 is not performed on the observed 9p/drvfs mount;
+  U04/U18 are blocked until the operator provides a qualified
+  workspace-contained fixture mount. No configuration authority is added.
+  Do not accept Windows no-tests output as verification.
+* New permission/copy bodies require genuine native runtime evidence and
+  failure injection; AST alone is not security proof.
+* A canonical path gate, hostile administrator or unsupported filesystem
+  may force refusal. We promise fail-closed evidence preservation, not
+  immunity to all out-of-band writers.
+* Current full-suite baseline has not been run by Stage. A26's fixture
+  repair is planned, not observed GREEN; unrelated failures must not be
+  relabeled expected red.
+* Previous red-baseline capture and red snapshot harness defects are
+  structurally unreachable here; no red-deliverable dispatch exists.
+  Do not fix harness/policies under this authority.
+* The strict audit's 47 historical findings remain out of scope. If a
+  selected Ship gate requires zero full-audit findings, halt instead of
+  bypassing. Startup verification alone is not that gate.
+* Orchestrator still owns default-branch integration and source Docline/
+  Markdown validation. This unpushed administrative branch is not claim
+  readiness evidence. Stage runs no build, test suite or linter.
 
 ## Constitution Check
 
-| Principle | Result |
+| Principle | Result and implementation obligation |
 | --- | --- |
-| I. Safety-First Go, NON-NEGOTIABLE | pass: Go production changes, wrapped contextual errors, existing sentinels, no unsafe or new dependencies |
-| II. Test-First Development, NON-NEGOTIABLE | pass: RED tests are predecessor tasks; matching production tasks prove GREEN; Ship runs suites |
-| III. Workspace Isolation and Security Boundaries | pass: anchored handles, containment and symlink/reparse checks, verified pins; no secrets in recipes |
-| IV. CLI Workspace Containment, NON-NEGOTIABLE | pass: fixtures only under workspace logs with explicit cwd and environment prechecks |
-| V. Structured Observability | pass: truthful refusal/partial/no-op reporting and verification receipts |
-| VI. Single Responsibility | pass: one domain per task; no speculative package/dependency |
-| VII. Destructive Command Approval, NON-NEGOTIABLE | pass: operator approval/backup before live apply, rollback, config replacement, or cleanup |
-| VIII. Explicit Safety Modes | pass: Stage investigate-first; Ship careful mode for live data/config operations |
-| IX. Git-Friendly Persistence | pass: legacy array plus documented sidecar, atomic persistence; reviewed ignored-file recipes |
-| X. Agent Context Efficiency | pass: targeted registry queries and bounded results; explicit graph |
-| XI. Merge Commit History Preservation, NON-NEGOTIABLE | pass: Orchestrator owns staging merge gate; Ship uses approved merge history, never squash/rebase |
+| Safety-First Go (NON-NEGOTIABLE) | pass: Go 1.24, contextual wrapped errors, no unsafe/new dependency; native metadata failures refuse |
+| Test-First Development (NON-NEGOTIABLE) | pass: every ordinary slice gets own prior compiling RED; only two governed exemptions |
+| Workspace isolation/security (NON-NEGOTIABLE) | pass: anchored handles, contained fixture directories, no clobber or secret receipts |
+| CLI workspace containment (NON-NEGOTIABLE) | pass: all Stage writes stay in this workspace; Linux uses same mounted tree |
+| Structured observability | pass: governed comments, review history, exact command output and typed current-source observations |
+| Single responsibility | pass: no speculative dependency; code/docs/verification domains isolated, explicit blocks graph |
+| Destructive approval (NON-NEGOTIABLE) | pass: Stage only governed planning retirement; real migration/rollback require separate approval/backup |
+| Safety modes | pass: investigate-first then freeze-scope for Stage; Careful mode for live destructive execution |
+| Git-friendly persistence | pass: compatible array plus versioned typed sidecar; durable receipts and parent-first governed archive |
+| Agent context efficiency | pass: exact-ID native reads, bounded indexed-search fallback and scoped command output |
+| Merge history preservation | pass: no rebase/squash/force push; Stage does not merge |
 
 Constitution Check: pass
 
 ## Plan Hardening Signals
 
-| Signal | Present and reason |
-| --- | --- |
-| Public API/schema/contract | yes: failure/no-op semantics and optional state sidecar; no new CLI flags |
-| Security/permission-sensitive | yes: contained filesystem mutation and executable trust |
-| Migration/destructive action | yes: source removal and explicit rollback |
-| External integration/operator checkpoint | yes: OP1 trusted inventory and active editor registration |
-| Runtime/rollout/rollback risk | yes: data-loss hazard and interrupted-state recovery |
+* Public API/schema/contract: present, typed layout-only recovery/result surface
+* Security/permissions/data preservation: present, exclusive copy and ownership
+* Destructive migration/recovery: present, separately authorized live operations
+* External/operator integration: present, native Linux runner and MCP binding
+* Rollout/rollback: present, interrupted journal and explicit retirement
 
 Requires plan hardening: yes
 
-## Runtime Verification and Closure
-
-Ship must build from the execution commit and record binary identity before
-testing. All migration probes, including dry-run and rollback, use uniquely
-named throwaway workspaces under `logs/`, explicit absolute `--cwd`, and
-confirmed unset `BACKLOGIT_WORKSPACE_DIR`. Check filesystem containment and
-symlink/reparse topology before fixture creation. Stage creates no fixtures.
-
-Each test task has at most three concrete scenarios; each code task reruns
-its predecessor receipt. U18 requires Windows and Linux evidence. If Linux
-execution is unavailable, record BLOCKED and obtain operator disposition;
-do not claim cross-platform success from Windows source inspection.
-
-Record an operational closure artifact with observed counts, source and
-destination byte hashes, outstanding state, refused collisions, binary
-provenance, MCP root attestation, and full strict-audit residual findings.
-Source-import, workspace-directory, and existing schema admission
-regressions must remain green without new production scope.
-
-Owner: Ship for test/runtime/closure evidence; operator for bootstrap,
-destructive approval, and enablement/release decisions.
-Observation window: immediate post-merge fixture smoke checks and the next
-operator-approved usage, no later than 24 hours after binary adoption.
-Triggers: any unexpected file change, state replacement, false restoration
-success, inventory bypass, or wrong-root MCP response.
-Response: stop live use, leave the flag off, preserve files/journals,
-reconcile evidence, and propose an operator-approved revert or repair.
-Never delete evidence or replay an indeterminate operation blindly.
-
 ## Plan Hardening
 
-Hardening required and completed for the five signals above. Consulted:
-the source decision, constitution, role enforcement, safety-modes,
-backlogit/engram/KBDB instructions, and medium-confidence compound lessons
-on no-clobber occupancy, Windows replacement rename, durable-write
-two-class results, journal preservation, verified image identity, and
-Docline frontmatter. Reinforcements are the explicit ordered journal
-protocol, root-bound exclusive copy, ambiguity refusal, OP1 pre-claim
-dependency, platform evidence, and strict-audit separation.
+Hardening completed for the restructured design before review.
+Protected invariants: no replacement, no movement before durable complete
+intent, no source removal before owned durable copy, no invented identity,
+no outstanding-state overwrite, no artifact rewriting after hashing,
+accurate apply/rehydrate/no-state output, complete native and recovery
+scenarios, no cross-wave RED, and no inferred approval.
 
-### Protected Invariants
+Medium-confidence Learnings Researcher results informed source-shape
+lifecycle guards, path-selective fsync injection, commit-then-surface
+indeterminate writes, current-source binary provenance and exact
+producer/consumer metadata. Relevant records include
+`docs/compound/best-practices/source-shape-harnesses-must-allow-lifecycle-successors-2026-09-11.md`,
+`docs/compound/2026-07-29-durable-writes-test-seam-patterns.md`,
+`docs/compound/2026-07-28-durable-writes-two-class-contract-commit-then-surface.md`,
+`docs/compound/2026-07-13-post-merge-lifecycle-requires-fresh-binary.md`,
+`docs/compound/2026-07-23-machine-readable-governance-field-contract.md`.
 
-| ID | Invariant | Evidence units |
-| --- | --- | --- |
-| INV1 | Excluded files are byte-identical and invalid plans cause zero movement | U01,U02 |
-| INV2 | Existing or case-fold-equivalent destinations are never replaced | U03,U04,U18 |
-| INV3 | Durable complete intent exists before source removal | U05-U08 |
-| INV4 | Another live run cannot replace outstanding migration evidence | U05,U06,U08 |
-| INV5 | Ambiguous recovery retains all state and cannot report restoration success | U09-U13,U18 |
-| INV6 | Legacy arrays stay readable; sidecar is layout-only and checked | U06,U11 |
-| INV7 | MCP uses verified contained executable and exact root, without bypass | U14-U16 |
-| INV8 | Flag default, held shipments, source-import/schema routes, and GSD remain unchanged | U12,U13,U17 |
-| INV9 | Destination pathname, object ownership, and restrictive access are proven before source removal | U04,U06,U07,U24,U25 |
-| INV10 | Link handling cannot rewrite journaled bytes; terminal retirement never downgrades recovery proof | U08,U10,U18,U23 |
-
-### Proposed Actions
-
-| ProposedAction | ActionRisk | Approval and rollback | ActionResult |
+| ProposedAction | ActionRisk | Authority/rollback | ActionResult |
 | --- | --- | --- | --- |
-| Stage writes planning/backlog artifacts only | low | Current operator staging authorization; explicit-path Git commit | approved |
-| OP1 replaces trusted local inventory/registration | high | Operator reviews backups/provenance first; restore prior config if attachment fails | blocked pending operator execution |
-| Ship runs destructive migration/rollback fixtures | destructive | Separate explicit approval, absolute disposable cwd, backup and environment proof | planned |
-| Operator performs any real migration/rollback | destructive | Not authorized here; preview, backup, stop writers, explicit approval | blocked |
-| Remove flag, retire journals, upgrade tools, or modify GSD | high | Out of scope; separate operator decision | abandoned for this shipment |
+| Rewrite plan and reviewed 228-S task contracts | moderate | Quoted restructure instruction; explicit-path Git history | proposed |
+| Retire five superseded tasks and replace internal graph | moderate | Governed comments/removal/rejected/archive; IDs/evidence preserved | proposed |
+| Live copy/rollback/retirement or machine configuration | destructive | Separate operator approval and verified backup; Stage cannot execute | blocked |
+| Harness/source/config/GSD repair or unrelated intake | high | Outside authority | blocked |
 
-### Review and Authoring Gates
+Review dispatch is available: all seven selected personas must complete,
+including Architecture/Parity's per-task mechanical audit. Literal
+`dispatch_mode` and `decision` fields are required. No partial PASS and
+no approval of an ADVISORY is inferred. This is a new review series
+authorized by intervention, with at most two re-entry cycles; the old
+halt remains in history, not an automatic fourth attempt.
 
-Reviewer subagent dispatch is available. Required personas: Constitution,
-Go, Scope Boundary, Learnings, Architecture, Agent-Native Parity, and
-Security Lens. Independent persona completion is mandatory; incomplete
-coverage must use declared full sequential degradation or halt. The final
-review section must contain literal `dispatch_mode` and `decision` fields.
-P0/P1 findings block harvest; unresolved P2 requires operator authorization.
+## Runtime Verification and Closure
 
-Stage manually checks frontmatter against the Docline path contract:
-`doc_type: plan`, top-level quoted `title`, self-path `source`, schema
-version, and UTC dates. This is **not** a linter PASS. Under this invocation,
-Orchestrator owns the source-entrypoint Docline/markdown lint and staging
-merge gate. Stage cannot execute linters under P-010. Carry this external
-gate as pending through harvest/commit; no downstream merge or execution
-is authorized until Orchestrator verifies it.
+Ship owns all observed compile/RED/GREEN, native runner preflight, quiet
+unfiltered suite, current-source image builds, receipt creation and
+served-root/start-record/claim attestations. Fixtures live in already
+ignored workspace-contained directories; subprocesses have bounded
+lifetimes and are drained/stopped, not detached or timing-asserted.
 
-## Review Attempt History
+For an approved live run, the operator stops nongoverned writers, verifies
+backup and performs preview before Careful-mode apply/rollback. The
+monitoring owner is Ship through closure, then the operator for a
+30-minute observation window. Trigger rollback/reconciliation on any
+hash mismatch, journal orphan, unexpected count or startup binding
+mismatch; never blind-compensate an indeterminate write.
+Closure retains journal/protocol evidence, exact source identity,
+strict-audit residuals, real compaction status and structured unsatisfied
+conditions. Zero data-loss incidents and zero incorrect-root attachments
+are required; a failed guard or unresolved condition is BLOCKED, not
+absorbed merely because implementation merged.
 
-The initial independent dispatch returned two P1 architecture findings and
-eight P2 findings from Go, Scope, Architecture, and Security lenses.
-Constitution and Parity returned no findings. The custom Learnings persona
-searched the library but explicitly did not inspect the full plan, so
-coverage was incomplete: no PASS or ADVISORY gate was issued and harvest
-remained blocked.
+## Open-Finding Resolution Map
 
-Corrections before the complete final review:
+| Halted finding | Restructured resolution |
+| --- | --- |
+| P1-1 apply rehydration behavior lacked earlier RED | U08 is ordinary test-first with report count/error behavioral guards before its implementation; U01 only declares shapes |
+| P1-2 never-created destinations could not retire | Explicit terminal false/empty destination ownership case with verified source receipt; U18 mixed-run test |
+| P2-3 empty apply missing completion check | U19 owns exact named empty check; U08 canonical green-regression command executes it with exact PASS evidence; every wave full suite verifies it |
+| P2-4 receipt trusted resolvable source commit only | Independent before/after production-object binding plus current guard run and tested-revision tuple comparison |
+| P2-5 recipe token membership ignored order/client | Exact typed ordered args, duplicate/extra rejection and actual active-client sanitized stanza comparison in U16/U17 |
 
-* ARCH-01: non-mutating link preflight and lock-held post-intent
-  preservation/reindex; U23 regression predecessor
-* ARCH-02: durable handle-derived destination ownership plus explicit
-  intent-only ambiguity refusal; U07 and U22
-* ARCH-03: terminal rollback receipt and array-first retirement; U18
-* GO-PLAN-001: existing contradictory fixture expectations assigned to
-  U19/U20 rather than hidden inside production tasks
-* GO-PLAN-002: destination-parent/created-ancestor persistence before source
-  removal, including failure verification
-* SB-01: three concrete CLI cases in U12; rollback output isolated in U26
-* SB-02: invalid-plus-valid admitted candidate RED predecessor U21
-* SB-03: successful/ambiguous recovery RED predecessors U11/U18/U22
-* SEC-01: restrictive copy permissions and Windows ACL preservation,
-  isolated platform code U24 and test predecessor U25
-* SEC-02: authorized journal routes and unique exact endpoint pairing,
-  not containment-only admission
-
-The revised manifest has 27 tasks and remains one chore/shipment. These
-changes close defects within the two selected entries, not new stash
-scope. The final Learnings lens must use a capable plan-focused adapter
-that reads both full documents, not the library-only identity restriction.
+No old owner/red-deliverable contract or code-cannot-edit-tests rule is
+retained in live task bodies. Completed setup is not made RED by prose.
 
 ## Plan Review
 
-dispatch_mode: multi-agent-dispatch
+dispatch_mode: single-agent-declared-degradation
 decision: FAIL
-review_attempt: 1
+restructure_review_attempt: 1
+reviewed_at_utc: 2027-01-02T04:49:00Z
 
-The first **complete** seven-lens review returned one P1 Constitution
-finding and one P2 Go finding. Scope, Learnings (capable full-plan adapter),
-Architecture, Agent-Native Parity, and Security returned no findings.
+TOOL_DEGRADED: reviewer-subagent-dispatch — six dispatched personas
+completed; Learnings Researcher returned incomplete because its tool scope
+did not load the supplied plan/candidates. Stage therefore completed the
+full seven-lens sequential rubric, including the cited compound solutions,
+rather than report a partial multi-agent gate. All always-on and triggered
+lenses are covered by this declared fallback.
 
-* P1 C-RED-01: destination-parent flush test was after U04/U08; corrected
-  by making U18 a manually-fixtured root predecessor of U04 and U10.
-* P2 GO-FIXTURE-02: five existing contradictory tests exceeded U20's
-  proposed two-case correction; corrected by U20 owning both missing-both
-  tests and U27 owning all three reuse tests, each within task bounds.
+Merged findings requiring revision:
 
-No harvest occurred on this FAIL. A fresh complete review of the corrected
-27-unit plan must supersede this section before decomposition.
+* R1-01 P1: U19's separate preview function is already GREEN; preserve it
+  inside the genuinely RED empty-apply scenario, not a separate RED function
+* R1-02 P1: U13 omits the existing empty-workspace output-error fixture;
+  repair its setup to nonempty while retaining its assertions and budget
+* R1-03 P1: default exemption working-tree diff can omit new untracked
+  deliverables; resolve the producer visibility precondition without
+  committing early or changing the harness
+* R1-04 P2: receipt image digest is a syntactic self-claim, not independently
+  bound to the current guard run; remove unsupported claims or bind them
+* R1-05 P2: U04 repeatedly overwrites one compiled scratch file; use an
+  exclusive fresh ignored workspace-contained output per invocation
+* R1-06 P2: require source/destination-parent unlink fsync and truthful
+  indeterminate failure before moved/terminal receipt
+* R1-07 P2: expose a caller-cancellable apply API, then propagate cmd.Context
+* R1-08 P2: qualify the actual POSIX filesystem, not merely a Linux process;
+  current mount is 9p/drvfs without a metadata option
+* R1-09 P2: do not disguise independent scenario overflow behind function
+  count; reassign late collisions and owned/unowned transition controls
+* R1-10 P2: preserve native Linux recovery-retirement verification, not only
+  copy verification
+* R1-11 P2: enforce receipt scalar/object/timestamp types, raw source/blob
+  equality before and after guards, ignored/untracked build-input refusal,
+  and complete operator runbook safety content
+* R1-12 P3: map remaining constitutional observability, dependency,
+  persistence and efficiency principles explicitly
+
+No live task, dependency, retirement or shipment amendment has been applied.
+The next review is a bounded re-entry on the revised design, not a restart
+of the prior halted amendment. No approval is inferred.
 
 <!-- plan-review-attempt: 1 -->
 
 ## Plan Review
 
 dispatch_mode: multi-agent-dispatch
-decision: PASS
-review_attempt: 2
-
-All seven selected lenses completed independent reviews of the full current
-plan and its source: Constitution, Go, Scope Boundary, Learnings (capable
-plan-focused adapter), Architecture, Agent-Native Parity, and Security Lens.
-No model-diversity claim is made; harness dispatch preferences were used.
-
-P0: 0. P1: 0. P2: 0. P3: 0. No deferred plan-review findings.
-The prior complete FAIL is superseded by this final section. The initial
-incomplete dispatch never authorized harvest.
-
-Hardening required: yes. Hardening satisfied: yes. Protected invariants,
-durable ownership, directory persistence, ACL restriction, link-phase
-ordering, legacy fixture updates, and RED predecessor corrections are
-explicit. All 27 units have acceptance outcomes and configured task
-parents; planning-state validation found zero bound violations and an
-acyclic graph.
-
-The operator authorized staging option 2, not approval of this plan or its
-conservative decisions. They have not reviewed or approved either; these
-remain Stage-selected planning assumptions. Staging authorization does not
-authorize OP1 configuration replacement, live migration/rollback, or
-release enablement.
-
-External gates remain: Orchestrator source-entrypoint Docline/markdown
-lint and staging merge; operator OP1 trusted local bootstrap before Ship
-claim; separate destructive approval and platform runtime evidence during
-execution. Startup success cannot be substituted for the non-clean strict
-all-tools audit. None is falsely reported as executed or passed.
-
-## 228-S Contract Amendment
-
-Amendment date: **2027-01-02 UTC**. Baseline:
-`fc71cfa539bf786d2afd10db8788adba49227308`, clean `main`, equal to
-`origin/main`. Administrative planning branch:
-`chore/stage-228-s-contract-amendment`.
-
-The operator said **"amend 228-S"**. This authorizes this shipment's task
-contracts and governing plan amendment, not operator approval of the plan,
-Ship invocation/claim, implementation, release, configuration mutation,
-or another release unit. The operator has not reviewed or approved this
-plan. No approval field is inferred from this authorization.
-
-This amendment supersedes conflicting current instructions in the earlier
-unit table, suggested order, OP1-pending statements, and task descriptions.
-Those sections remain historical planning evidence. The decision document
-is retained unchanged. `002-C`'s existing 27 manifest tasks and queued
-shipment `228-S` remain in scope. The necessary U28 declaration-only split
-below adds one task only after this amendment passes review, under the
-operator's conditional task-change instruction. No existing task is removed,
-completed, archived, or claimed. No other shipment, stash entry, source,
-test, harness, or configuration artifact is amended.
-
-### Verified Defects and Current State
-
-The original task bodies have no RED/exemption contracts or harness
-surface declarations. Ship cannot infer those contracts from "tests ONLY"
-or an execution-posture sentence. Without amendment, it would drive
-test-only predecessor work GREEN rather than accept its persistent RED.
-`pre_claim` topology does not validate these execution contracts.
-
-Canonical block grammar and label lifecycle were copied from shipped
-`199.005-T`, `199.007-T`, `211.015-T`, and `221.006-T` through `221.008-T`.
-Their current governing plans are
-`docs/plans/2026-10-08-cy-concurrency-lifecycle-hardening-plan.md`,
-`docs/plans/2026-11-04-multi-session-mcp-runtime-plan.md`, and
-`docs/plans/2026-11-20-repository-format-gate-containment-plan.md`.
-Some archived references still use the old `docs/exec-plans/` path.
-
-Stage checked current `internal/core/migrate_queue.go`, the migration
-fixture files, `internal/cli/migrate.go`, Ship, harness-architect,
-build-feature, and P-002/P-002.1/P-002.2/P-002.4/P-002.6. Relevant facts:
-
-* Existing occupied-target preflight already refuses; it is a GREEN control.
-* Invalid schema/frontmatter already refuses; U21 must instead test a
-  well-formed unsupported kind/identity beside a valid candidate.
-* Empty apply still writes state; missing-both rollback still succeeds;
-  the three reuse tests still endorse replacement/reuse.
-* The A26 dry-run fixture contains invalid raw Markdown; correcting it is
-  not a RED deliverable. U19's empty-run assertion is genuinely RED.
-* Current CLI already refuses flag-off and propagates rollback errors.
-  U12 and U26 use those as controls, not standalone claimed RED functions.
-* Rename alone already preserves many source permission properties. U25
-  must exercise restrictive **exclusive-copy creation before bytes**, not
-  label existing rename preservation RED.
-* U24 originally combined declarations and behavior. The existing units
-  are reassigned to declaration -> behavior harness -> implementation,
-  rather than manufacture a compiling stub or hide behavior behind AST.
-
-PR **#687** merged at **2027-01-02T02:00:26Z**, with merge commit
-`fc71cfa539bf786d2afd10db8788adba49227308`. It repaired
-`.backlogit/toolchain.yaml` and pinned backlogit **v1.14.0**. This happened
-after the earlier plan prohibited that upgrade; it is an operator-approved
-completed fact, not a new upgrade authorization from Stage.
-`.mcp.json` already registers backlogit, is machine-local/gitignored, and
-the current MCP server starts and serves this workspace. **OP1 is performed.**
-
-U14/U15 therefore produce new sanitized verification receipts, not another
-inventory/registration mutation. Their receipts do not exist at baseline;
-receipt absence satisfies their precondition truthfully. U16 produces
-current-source GREEN guards plus a new receipt, never invented RED for
-already-working startup. None may claim to have performed PR #687's repair.
-
-### Declaration-First Copy and Interruption Seams
-
-U24 is ordinary harness-required **declaration-only** work in its two
-existing proposed platform files. Before implementation, Ship scaffolds
-`TestU228U24_PlatformCopySeamDeclarations` using `go/parser`/`go/ast`.
-It imports no missing production identifier and asserts these typed
-declarations in both platform sources:
-
-```text
-migrationCopyFile func(
-  ctx context.Context,
-  root *os.Root,
-  sourceRel string,
-  destinationRel string,
-  applyPermissions func(*os.File, *os.File) error,
-  syncParent func(*os.File) error,
-  observe func(string, map[string]string) error
-) (map[string]string, error)
-migrationApplyPhaseHook func(string) error
-migrationRollbackPhaseHook func(string) error
-```
-
-These are typed variables without implementation/initializer at U24.
-There is no stub, I/O, or permission/copy behavior in that task. The
-persistent shape guard checks types and platform selection, **not** permanent
-nil/no-op state. U04 later initializes the already-declared copy variable;
-U08/U10 invoke the already-declared apply/rollback observation hooks.
-No exemption may introduce a new production signature, type, or sentinel.
-
-Copy receipt keys are `source_sha256`, `source_identity`,
-`destination_identity`, `source_mode`, and `destination_relative_path`.
-Identity values are obtained from opened handles, not inferred from a hash
-or a reopened pathname. Validate receipt keys/values before journaling.
-Observer phases are `before-exclusive-create`, `destination-created`,
-`before-copy`, and `copy-confirmed`. `destination-created` carries the
-handle-derived ownership receipt, and its observer must durably persist
-ownership before any artifact bytes are copied. Nil permission/sync callbacks
-select real platform operations; they never disable security or durability.
-Nil observers mean no test observation, not waived journal persistence.
-U08 supplies the production journal observer. U04 checks cancellation
-before any mutation and between copy/hash/sync steps, reporting truthful
-not-applied/indeterminate results rather than silently abandoning evidence.
-
-U03 deterministically installs a late occupied destination through
-`before-exclusive-create`, first proving the complete array/sidecar,
-matching source hashes and absent destinations at that same boundary;
-U25 checks restrictions at `before-copy` and
-injects permission failure; U18 injects parent-sync failure. U07 uses
-`copy-confirmed`/`source-removed` apply phases, and U18 uses
-`terminal-receipt-durable`/`array-removed` rollback phases. Hook errors are
-surfaced with actual not-applied/indeterminate evidence; they never
-manufacture success. Tests save/restore all function variables, use no
-`t.Parallel`, and prove the selected hook executed.
-
-U03/U18/U25 cannot reference these variables before U24; new explicit edges
-ensure declaration availability. U07 has its own explicit declaration edge.
-Before U04, calling a nil copy function is prohibited: a named assertion
-reports unimplemented behavior. The test file still compiles, and the
-eventual GREEN step executes the actual behavior assertions.
-
-### Task Classification and Exact Selectors
-
-`C` below means `./internal/core`, `L` means `./internal/cli`, and `I`
-means `./tests/integration`. A listed selector expands to the exact command
-`go test -count=1 -v -run '<selector>' <package>`. These are the canonical
-task block commands, not a license to broaden the selector.
-RED names are mandatory functions to create/rename/change; no matches,
-skips, panic, timeout, or compile error is not assertion RED.
-
-| Task | Unit | Class | Wave | Selector or receipt command | Green-makers / owner |
-| --- | --- | --- | --- | --- | --- |
-| 002.008-T | U01 | RED | 1 | C: `^TestU228U01_ExcludedFoldersPreserveLegacyControl$` | 002.009-T; closes 2 |
-| 002.009-T | U02 | covered-by | 2 | C: `^TestU228U01_ExcludedFoldersPreserveLegacyControl$` | owner 002.008-T |
-| 002.010-T | U03 | RED | 2 | C: `^TestU228U03_CaseFoldPlannedCollision$\|^TestU228U03_ExclusiveCreationProtocol$` | 002.015-T; closes 4 |
-| 002.011-T | U04 | covered-by | 3 | C: `^TestU228U25_WindowsRestrictiveCopyProtocol$\|^TestU228U25_UnixRestrictiveCopyProtocol$` | owner 002.032-T |
-| 002.012-T | U05 | RED | 1 | C: `^TestU228U05_ExclusiveIntentWriterCreatesCompatibleMetadata$\|^TestU228U05_IntentBeforeMovementAndRepeatRefusal$` | 002.013-T, 002.015-T; closes 4 |
-| 002.013-T | U06 | covered-by | 2 | C: `^TestU228U05_ExclusiveIntentWriterCreatesCompatibleMetadata$` | owner 002.012-T |
-| 002.014-T | U07 | RED | 3 | C: `^TestU228U07_InterruptedApplyRetainsEvidence$\|^TestU228U07_UnownedIntentCopyRefusesRecovery$` | 002.015-T, 002.017-T; closes 6 |
-| 002.015-T | U08 | covered-by | 4 | C: `^TestU228U07_InterruptedApplyRetainsEvidence$` | owner 002.014-T |
-| 002.016-T | U09 | RED | 5 | C: `^TestU228U09_ChangedDestinationRefuses$\|^TestU228U09_MissingBothRetainsState$` | 002.017-T; closes 6 |
-| 002.017-T | U10 | covered-by | 6 | C: `^TestU228U09_ChangedDestinationRefuses$\|^TestU228U09_MissingBothRetainsState$` | owner 002.016-T |
-| 002.018-T | U11 | RED | 5 | C: `^TestU228U11_LegacyControlsAndUnauthorizedRouteRefusal$` | 002.017-T; closes 6 |
-| 002.019-T | U12 | RED | 7 | L: `^TestU228U12_LayoutAuthorizationPreviewAndCoreOwnedFailure$` | 002.020-T; closes 8 |
-| 002.020-T | U13 | covered-by | 8 | L: `^TestU228U12_LayoutAuthorizationPreviewAndCoreOwnedFailure$` | owner 002.019-T |
-| 002.021-T | U14 | verification-only | 1 | Content/marker command for `docs/closure/228-S-002021-inventory-receipt.md` | none |
-| 002.022-T | U15 | verification-only | 2 | Content/marker command for `docs/closure/228-S-002022-registration-receipt.md` | none |
-| 002.023-T | U16 | verification-only | 3 | Receipt plus I: `^TestU228U16_InvalidInventoryRefuses$\|^TestU228U16_PinnedStartupAttestsRoot$\|^TestU228U16_WrongRootRefuses$` | none |
-| 002.024-T | U17 | docs-only | 9 | Content/marker command for the two existing proposed runbooks | none |
-| 002.025-T | U18 | RED | 2 | C: `^TestU228U18_DestinationParentFlushPreservesSource$\|^TestU228U18_TerminalRetirementRetriesOnly$\|^TestU228U18_OrphanSidecarRefuses$` | 002.011-T, 002.017-T; closes 6 |
-| 002.026-T | U19 | RED | 1 | C: `^TestU228U19_EmptyMigrationCreatesNoState$` | 002.015-T; closes 4 |
-| 002.027-T | U20 | RED | 1 | C: `^TestU228U20_LegacyEmptyStatesAndMissingFiles$\|^TestU228U20_ArchivedMoveRetainsEvidence$` | 002.017-T; closes 6 |
-| 002.028-T | U21 | RED | 1 | C: `^TestU228U21_ValidAndUnsupportedArtifactRefuseAllMoves$` | 002.009-T; closes 2 |
-| 002.029-T | U22 | RED | 5 | C: `^TestU228U22_VerifiedNewDestinationReverses$\|^TestU228U22_OwnedFullCopyPairReverses$` | 002.017-T; closes 6 |
-| 002.030-T | U23 | RED | 1 | C: `^TestU228U23_PendingDBOnlyLinksRefuseBeforeIntent$\|^TestU228U23_AppliedBytesMatchJournalHashes$` | 002.015-T; closes 4 |
-| 002.031-T | U24 | ordinary declaration-first | 1 | C: `^TestU228U24_PlatformCopySeamDeclarations$` | none; Ship scaffolds its own shape harness |
-| 002.032-T | U25 | RED | 2 | C: `^TestU228U25_WindowsRestrictiveCopyProtocol$\|^TestU228U25_UnixRestrictiveCopyProtocol$` | 002.011-T; closes 3 |
-| 002.033-T | U26 | RED | 7 | L: `^TestU228U26_RollbackFailureAndNoStateAreTruthful$` | 002.020-T; closes 8 |
-| 002.034-T | U27 | RED | 1 | C: `^TestU228U27_LaterMovePreservesLegacyState$\|^TestU228U27_CompletedStateRetainsArchivedHistoricalTarget$\|^TestU228U27_LegacyCompletedStateRefusesReuse$` | 002.015-T; closes 4 |
-
-The closed **exempt set** is exactly:
-`002.009-T`, `002.011-T`, `002.013-T`, `002.015-T`, `002.017-T`,
-`002.020-T`, `002.021-T`, `002.022-T`, `002.023-T`, `002.024-T`.
-The first six are `covered-by`, the next three `verification-only`, and
-the last `docs-only`. Every other task is harness-required. Stage adds no
-`harness-ready` label: only Ship's producer may certify observed compile/RED.
-RED and exempt blocks/labels are mutually exclusive.
-
-All exempt commands are exact PowerShell commands in their canonical
-blocks, exit nonzero before the new deliverable, and print their task's
-`EXEMPT_VERIFY_OK` marker immediately before exit 0 after success.
-Covered-by commands reject no-tests, skips, failures and missing exact
-named PASS lines. U04 requires the **platform-applicable** U25 function,
-not both Windows and Linux functions in one binary.
-Completion commands cover the whole implementation, not only the loop
-owner: U02 adds U21, U08 adds U03/U05-apply/U23/U27, U10 adds
-U07-recovery/U11/U18-retirement-orphan/U20/U22, and U13 adds U26.
-They exclude every portion that legitimately remains RED in a later wave.
-U17 runs the read-only documentation lint and validates its JSON result
-before emitting its marker. Stage does not execute that future lint gate.
-
-Receipts contain exactly one fenced JSON object with typed evidence,
-not merely success keywords. Common fields are `shipment`, `task`,
-`observed_at_utc`, `source_commit`, `workspace_root`, `storage_root`,
-`database_file`, `catalog_snapshot`, one `database_rows` main entry,
-`initialize_exit_code`, and positive `tools_count`. Root/database values
-must match the served workspace exactly, and source commit must resolve.
-U14 additionally records actual `inventory_sha256` and `executable_sha256`
-checked against the live files, nonempty trusted `provenance_reference`,
-PR/merge identity, pinned version and zero startup inventory violations.
-U15 embeds the sanitized `registration_recipe` with server name, command
-and explicit root-bound args, rather than a "recipe verified" flag. U16
-records its current-source guards/catalog outcome and exact tested commit.
-No secret arguments/environment or credentials belong in these receipts.
-
-### File Budgets and Failure Isolation
-
-Existing unit/test budgets remain at most two implementation files, four
-functions and three concrete scenarios/two hours. Domain isolation remains:
-Ship's separate harness-generation phase writes tests; covered-by leaves
-write production only; receipt leaves write evidence/green guards only.
-
-* U04 implements the two platform files; it no longer also changes
-  `migrate_queue.go` or creates `migrate_queue_move.go`.
-* U06 changes existing `writeMigrationState` in `migrate_queue.go` with
-  map-based sidecar metadata, retaining its signature and historical array.
-  It does not create a new helper/type in `migrate_queue_journal.go`.
-* U08 owns `migrate_queue.go`/`migrate_links.go` integration; U10 changes
-  existing rollback/state function bodies in `migrate_queue.go`.
-* U18's one test file moves from the proposed integration location to
-  `internal/core/migrate_queue_platform_interrupt_test.go`, package core,
-  so injected seams are accessible without an exported API.
-* U25's POSIX test file is `migrate_queue_permissions_linux_test.go`;
-  `_unix_test.go` is not a Go OS suffix. The production `_unix.go` file
-  uses its natural `!windows` constraint; no selector adds command tags.
-* U14/U15 each write only their new receipt; U16 writes the existing
-  proposed GREEN integration guards and its new startup receipt.
-
-U19 renames only the obsolete state-creation test to its declared RED
-name and corrects the existing A26 invalid dry-run fixture. The latter keeps
-its old name and must be GREEN. U20 renames/revises both existing
-missing-both tests; U27 renames/revises all three reuse tests. Do not leave
-their contradictory old names executing outside the tolerated-red set.
-Existing null/empty controls are retained rather than silently dropped.
-
-A shared Go package compiles all test files irrespective of `-run`.
-Before scaffolding, Ship must check every named identifier against U24 or
-another completed predecessor, reject duplicate helpers/functions, and
-avoid package-global init, TestMain, new tags or skips that affect siblings.
-Fixtures are isolated and functions serial; all injected state is restored.
-Each changed failing function belongs to an exact RED selector. Existing
-GREEN controls remain unchanged or explicitly corrected, never relabeled
-as future RED. Expected-open RED is exclusively the frozen mapping above.
-
-Canonical `green-regression-contract` arrays are present only on U04
-(U18's exact parent-flush function) and U19 (the existing A26 dry-run
-function). All other arrays are explicitly **absent -> []**, not inferred.
-U04's green guard cannot include U18's still-open rollback cases.
-Both arrays are commands that reject no-tests, skips, failures and missing
-exact named PASS evidence before their positive marker; bare vacuous
-`go test` success is not accepted.
-At each wave, partially GREEN RED suites must retain at least one genuine
-failing function until their final maker closes. U06/U08 owner commands use
-only the portion they can make GREEN; U05/U07 retain their later portion.
-
-### Governed Dependency and Manifest Amendment
-
-The first amendment preserves **27** tasks / **28** manifest members
-and changes the graph from **35 to 39 blocks edges**. The reviewed U28
-split below makes the final scope **28** tasks / **29** manifest members
-and **41** blocks edges, with `002-C` first.
-Only these necessary declaration/behavior ordering changes are made:
-
-* Remove `002.031-T -> 002.032-T` (U24 no longer implements U25 behavior).
-* Add `002.032-T -> 002.031-T` (U25 compiles against U24).
-* Add `002.025-T -> 002.031-T` (U18 compiles against U24).
-* Add `002.010-T -> 002.031-T` (U03 compiles against U24).
-* Add `002.014-T -> 002.031-T` (U07 explicitly declares its compile dependency).
-* Add `002.011-T -> 002.032-T` (U04 follows its behavior harness owner).
-
-All mutations use `backlogit dep remove/add --type blocks`, followed by
-queued `backlogit shipment reorder --items <exact permutation>`.
-No forced operation, task status change, additional item or scope is used.
-This statement applies to the six ordering edits above; the one explicitly
-justified U28 declaration task below is the only additional item.
-
-| Kahn wave | Task members in stable ID order |
-| --- | --- |
-| 1 | 002.008-T, 002.012-T, 002.021-T, 002.026-T, 002.027-T, 002.028-T, 002.030-T, 002.031-T, 002.034-T |
-| 2 | 002.009-T, 002.010-T, 002.013-T, 002.022-T, 002.025-T, 002.032-T |
-| 3 | 002.011-T, 002.014-T, 002.023-T |
-| 4 | 002.015-T |
-| 5 | 002.016-T, 002.018-T, 002.029-T |
-| 6 | 002.017-T |
-| 7 | 002.019-T, 002.033-T |
-| 8 | 002.020-T |
-| 9 | 002.024-T |
-
-U28 (`002.035-T`, subject to the governed allocator confirming this ID)
-joins wave 1. All existing task waves remain as shown.
-The partition is computed from the shipment's task-type members and
-configured `blocks` edges, not plan ordering or all children of `002-C`.
-Every green-maker is in a strictly later wave, and every recorded close
-wave is the actual maximum maker wave. The covering chore is not a task
-wave. Final upper effort is 28 x 2 = **56 hours**, not a reliability claim
-for a single long task.
-
-### External Gate Findings
-
-Read-only scheduler replay:
-`pwsh -NoProfile -File scripts/wave-scheduler-sim.ps1 -VerifyAgainstQueue`
-returned **WAVE_SIM_OK: 279/279 assertions PASS across 38 scenarios**.
-It deliberately validates the historical 130-S fixture, not the live
-228-S schedule. Current Ship Step 3 item 9 explicitly accepts that result
-for every shipment. The 228-S mechanical partition is independently
-checked; historical success is not evidence that its future tests pass.
-
-The two requested stash entries were read only, not triaged/reconciled:
-
-* `7AA35A39`: caller-write zero-delta ordering is addressed by current
-  post-claim pre-dispatch/post-leaf snapshots and immediate comparison.
-  Caller task/hook/doc writes present in both snapshots are accepted.
-* `9CA03F5D`: lifecycle/unrelated pre-existing state exclusion is likewise
-  addressed; production history/state is intentionally still screened.
-  **Its missing historical RED-baseline capture reference remains**:
-  current Step 4.1a is exempt-only, item 5 captures `exempt_baseline_sha`,
-  yet Step 4.2 still says RED's `red_baseline_sha` came from that item.
-  Do not assume the snapshot repair fixes this separate defect.
-
-For each RED dispatch, Ship must independently record original
-`red_baseline_sha` after that wave's scaffold commit and **before task
-claim**, then retain it through immediate post-caller snapshot/leaf return.
-Never derive it from later HEAD, a snapshot's untrusted field, or the
-exempt baseline. P-002.6 requires that input; the inconsistent agent
-cross-reference is an external execution-contract blocker unless Ship/
-Orchestrator establishes an explicitly governed capture procedure.
-This amendment reports it and does not edit the shared harness or stash.
-
-Current installed-image strict audit reports **47 violations** with exit 1,
-while MCP daemon status is running. The earlier **51** count is historical.
-Startup success is not strict-audit PASS; residual scanner/launcher/tool
-findings stay out of scope. If a selected pre-build gate requires a clean
-strict audit, stop rather than relax it.
-
-Other unexecuted admission/runtime gates: current-source repo compilation,
-MCP-only catalog/database root attestation at each wave/claim, safe no-follow
-item-log reads and exactly-one-start verification, topology recheck,
-Orchestrator Docline/markdown checks and staging merge, fixture-destructive
-approval, and Windows/Linux runtime proof. Stage has not run a Go build,
-test suite or linter. Ship must use a shipment execution branch after the
-planning amendment is approved/merged by its owner; this Stage branch is
-not an execution handoff.
-
-## Plan Hardening
-
-Amendment hardening required: **yes**. Hardening completed for the contract,
-declaration/injection, migration, permission and external-integration
-signals. Prior invariants INV1-INV10 remain. Additional invariants:
-
-* INV11: RED mapping is explicit, non-vacuous, compiled against completed
-  declarations, and retained until every actual latest maker closes.
-* INV12: evidence-only work has a new absent receipt as its precondition;
-  completed OP1 work is neither repeated nor falsely reported as RED.
-* INV13: platform declarations precede behavior tests, which precede copy
-  implementation, which precedes apply/rollback integration.
-* INV14: no shared-package failure is outside the exact tolerated set;
-  no production declaration is hidden inside a covered-by exemption.
-
-Consulted medium-confidence compound solutions on declaration-first
-source-shape lifecycle guards, named/non-vacuous test evidence, compile
-versus assertion budgets, owned subprocesses, unfiltered-suite attribution,
-and truthful operational closure. None replaces required runtime proof.
-Engram CLI startup failed on workspace status and indexed search; bounded
-targeted reads used the declared fallback. KBDB is reachable but its local
-RED/covered-by query returned no relevant result; no indexing/web/GSD write.
-
-| ProposedAction | ActionRisk | Authority and rollback | ActionResult |
-| --- | --- | --- | --- |
-| Amend these execution contracts and governing plan | moderate | Operator's verbatim amendment instruction; explicit-path planning commit | applied; review status recorded below |
-| Reorder declaration/behavior edges and manifest; necessary U28 split | moderate | Conditional task-change instruction; governed operations; original graph recorded above | applied ordering; U28 awaits review before creation |
-| Claim/build/test/configuration replacement or release | destructive | Not authorized for Stage; separate Ship/operator gates | blocked |
-| Repair shared RED-baseline capture text or strict-audit scanners | high | Outside this amendment; report only | blocked |
-
-Reviewer dispatch is available. All seven selected plan-review personas
-must inspect the amended plan/source, with Architecture checking the
-mechanical wave/selector/contract comparison. No partial coverage,
-inferred operator approval, or plan review PASS from static checks alone.
-
-### Frozen Layout Sidecar Schema
-
-The sidecar remains layout-only and independent of schema-2 migration.
-The legacy array remains unchanged. All new sidecars use exactly these
-required root keys, rejecting duplicate or unknown keys:
-
-| Key | Type and permitted values |
-| --- | --- |
-| `version` | Integer `1` |
-| `run_id` | Nonempty 32-character lowercase hex run identity |
-| `phase` | `applying`, `applied`, `rolling-back`, `rolled-back` |
-| `proof` | `new-run` or `legacy-current-bytes` |
-| `entries` | Array, exactly one entry for every unchanged legacy `{from,to}` pair |
-
-Each entry has exactly these required keys:
-
-| Key | Type and validation |
-| --- | --- |
-| `from` | Clean root-relative historical allowlisted source pathname |
-| `to` | Clean root-relative exact queue destination pathname |
-| `expected_sha256` | 64 lowercase hex characters |
-| `source_mode` | Integer effective permission-mode bits, not a quoted number |
-| `source_identity` | Nonempty handle-derived identity for new-run; may be empty only for legacy-current-bytes proof |
-| `destination_identity` | Empty at intent only; handle-derived nonempty identity from destination-created onward |
-| `phase` | `intent`, `destination-created`, `copy-confirmed`, `moved`, `rollback-intent`, `rolled-back` |
-| `restored_source_identity` | Empty until verified reversal/observation; required nonempty for rolled-back |
-| `restored_sha256` | Empty until verified reversal/observation; required 64 lowercase hex for rolled-back |
-
-Identity encoding is `posix:<device>:<inode>` or
-`windows:<volume>:<file-index>`, from the opened object and rechecked
-against the pathname. Neither format claims ownership from byte equality.
-`from`/`to` values match each legacy absolute path after resolving within
-the exact workspace storage root; require unique, nonoverlapping endpoints.
-Legacy-current-bytes snapshots attest current destination bytes, not the
-original pre-migration contents. Missing/corrupt/unsupported fields refuse
-before movement and retain both files.
-
-Illustrative valid new-run intent (hash/identity are fixture values, not
-claims about the real workspace):
-
-```json
-{
-  "version": 1,
-  "run_id": "11111111111111111111111111111111",
-  "phase": "applying",
-  "proof": "new-run",
-  "entries": [
-    {
-      "from": "tasks/001.001-T.md",
-      "to": "queue/001.001-T.md",
-      "expected_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "source_mode": 384,
-      "source_identity": "posix:1:2",
-      "destination_identity": "",
-      "phase": "intent",
-      "restored_source_identity": "",
-      "restored_sha256": ""
-    }
-  ]
-}
-```
-
-For destination-created/copy-confirmed/moved, the destination identity must
-be nonempty and verified. For terminal `rolled-back`, every entry is
-rolled-back and carries the verified restored source identity/hash; only
-then remove/persist the array and finally retire the sidecar. A terminal
-sidecar with array absent permits retirement-only retry; nonterminal
-sidecar with array absent refuses.
-
-Invalid examples include `version: 2`, a string `source_mode`, phase
-`completed`, duplicate endpoints/keys, missing entry correspondence, a
-destination-created entry with empty identity, or a rolled-back entry
-without its restored receipt. U06 writes this exact schema; U08 updates it;
-U10 reads/validates/retires it; U05/U07/U18/U22 author fixtures against it.
-No separately guessed map schema or hidden string protocol is allowed.
-
-### Necessary Result Declaration Split
-
-Architecture review found that core-owned rehydration cannot preserve CLI
-count/output semantics through the existing `MigrationReport`. U08 and
-U13 are behavior-only exemptions and cannot introduce its fields.
-Adding these declarations to U24 would exceed that task's two-file budget.
-Therefore the operator's conditional task-change instruction is used for
-**one** declaration-only task U28, planned ID `002.035-T`, under existing
-chore `002-C`. This is not a new capability or release unit.
-
-U28 changes only `internal/core/migrate_queue.go` and
-`internal/cli/migrate.go`, declarations only, at most two hours. It adds
-these `MigrationReport` fields:
-
-```text
-RehydrationAttempted bool
-ArtifactsRehydrated int
-RehydrationError error
-```
-
-It also declares, without body/initializer:
-
-```text
-migrationLayoutResultHook func(*core.MigrationReport) error
-```
-
-Ship scaffolds `TestU228U28_LayoutResultDeclarations` in package cli via
-AST, before these fields/variable exist; no source stub or missing symbol
-reference. Exact scoped command:
-`go test -count=1 -v -run '^TestU228U28_LayoutResultDeclarations$' ./internal/cli`.
-It checks the permanent field/type shape, not temporary nil/body state.
-U28 performs no rehydration, output formatting, hook execution or error
-handling. Add explicit `blocks` edges U08 -> U28 and U12 -> U28.
-U13 has the declaration transitively through U12/U08.
-
-U08 populates the fields from exactly one lock-held core rehydration.
-U13 invokes the layout-result hook once after core return and before
-consumption; nil means no test observation. It prints the core-provided
-count and surfaces result/hook errors without success output, never runs
-another layout link-materialization/rehydration.
-
-U12 has exactly three concrete cases: authorization-and-preview control
-(one fixture sequence), runtime count consumption, and runtime result-hook
-error. The count case observes populated core result, changes its count
-through the test hook to a distinct sentinel, and requires output of that
-count; the error case injects a hook error and requires nonzero/no-success.
-Old CLI does not invoke the hook, so these are genuine named runtime RED
-until U13; AST call removal is only supplemental. All hook state is restored.
-
-U07's intent-only full-copy-both case requires exact diagnostic
-**`ownership unconfirmed`** as well as evidence preservation. Current
-rollback's generic occupied-source refusal is an existing GREEN control,
-not the claimed RED. U10 supplies that missing ownership-specific
-classification; this keeps the selector RED until its declared wave 6.
-
-### Operational Evidence Requirements
-
-Ship runs the unfiltered final suite on a quiet workspace and retains
-exact HEAD, native exit code, named failure output and complete package
-inventory. Unnamed package panic/timeout is never an attributed expected
-RED. Compile and assertion budgets are separate; owned subprocess trees
-must drain/exit without timing-based evidence or leaked processes.
-
-Closure records contain truthful `compaction_status` from an actual
-invocation and, when readiness is conditional, structured `conditions`
-with `id`, `satisfied`, and `evidence`. A merged implementation alone
-proves neither operational closure nor satisfied conditions. These are
-Ship-owned closure duties, not additional Stage backlog scope.
-
-## Plan Review
-
-dispatch_mode: multi-agent-dispatch
 decision: FAIL
-amendment_review_attempt: 1
+restructure_review_attempt: 2
+reviewed_at_utc: 2027-01-02T05:17:15Z
 
-All seven selected personas reviewed the full plan and unchanged source;
-Architecture also checked all task contracts, 39 edges and nine waves.
-Scope and Security returned no findings. The initial amendment has
-review findings requiring remediation, not operator-approved exceptions:
+All seven personas completed. The Learnings persona used the shared
+identity/plan-lens adapter through a read-capable leaf because the
+library-only custom tool scope had prevented complete first-pass inputs.
+Learnings found no contradiction. Remaining merged findings:
 
-* GO-228-01: runtime CLI core-result RED missing; corrected by proposed
-  U28 declarations and U12/U13 runtime count/error contracts
-* ARCH-228-01: missing report result fields; necessary declaration-only U28
-* ARCH-228-02: unfrozen sidecar maps; exact schema/phase/receipt contract above
-* ANP-001: existing occupied-source refusal mislabeled RED; ownership-specific
-  diagnostic is now explicit in U07/U10
-* GO-228-02: pre-movement ordering not observed; U03 boundary now proves
-  complete durable-intent files before exclusive create
-* GO-228-03: missing copy context; context-first declaration and cancellation
-* C228-01/ANP-003: U17 doc lint missing; exact future command corrected
-* C228-02: incomplete completion probes; full task-specific guards added
-* C228-03/ANP-002: hollow receipts; structured hashes/recipe/commit/root evidence
-* C228-04/C228-05: safety vocabulary; moderate risk and canonical result states
-* ARCH-228-03: vacuous green arrays; exact PASS/non-vacuity checks added
-* LR-01/LR-02: quiet suite attribution and truthful closure fields required
-* ANP-004: stale shipment intake context; update its permitted body after
-  the review gate, without changing other artifact context
+* R2-01 P1: complete HEAD source inventory was not compared with the index,
+  allowing a staged deletion to escape source attestation
+* R2-02 P1: unwired private declarations could fail intermediate unused
+  static analysis
+* R2-03 P1: legacy source-only terminal retirement exceeded the source
+  decision's conservative recovery authority
+* R2-04 P1: U06's refusal-only lifecycle function could pass against an
+  inert predecessor without proving successful intent creation
+* R2-05 P2: external core_test fixture cannot access private native
+  identity helpers without an explicit test-only bridge
+* R2-06 P2: nested timestamp could substitute for the required root field
+* R2-07 P2: GOFLAGS overlays/workspace/vendor inputs were not bound
+* R2-08 P2: vet must precede task/harness commits, not only convergence
+* R2-09 P2: U18's OP2 qualification must precede BOTH native test runs
 
-ANP-005-EXTERNAL confirms the already-disclosed RED-baseline capture
-reference defect. It is outside authorized harness scope and remains an
-execution blocker, not a finding silently waived by Stage.
-No harvest/new item creation occurs on this FAIL. U28 is only a reviewed
-candidate until the corrected plan passes the next full gate.
+Corrections are now explicit in the candidate contracts: complete HEAD/
+index/raw inventory; typed compile-time references; legacy source-only
+refusal; successful same-writer intent prerequisite; native test-only
+bridge; unique raw JSON root timestamp; controlled verified build inputs;
+pre-commit vet; and early OP2 qualification. U11/U18 composite scenarios
+also require their new positive behavior before existing refusal controls.
+
+The next invocation is the FINAL permitted re-entry in this new bounded
+operation. No fourth review, gate waiver or live amendment is authorized
+if it does not satisfy the gate.
 
 <!-- plan-review-attempt: 2 -->
 
 ## Plan Review
 
 dispatch_mode: multi-agent-dispatch
-decision: FAIL
-amendment_review_attempt: 2
-review_attempt: 3
-reviewed_at_utc: 2027-01-02T03:24:03Z
+decision: ADVISORY
+restructure_review_attempt: 3
+reviewed_at_utc: 2027-01-02T05:41:40Z
 
-The second full seven-persona review of the revised amendment returned
-two P1 and three P2 merged findings. Scope, Learnings and Security returned
-no findings. Constitution, Go, Architecture and Parity identified the
-following remaining gaps; duplicate findings are merged at the higher
-severity:
+All seven selected personas completed the FINAL bounded review.
+Constitution, Go, Scope, Learnings and Security found no new planning
+defect. Architecture returned execution/live-candidate advisories.
+Parity returned two P2 findings and the known unreachable RED-path P3.
+Conservative merged reviewed counts: **0 P0, 0 P1, 2 P2**.
 
-* **P1 R2-01, Constitution:** U08 implements rehydration-result behavior at
-  wave 4, but its explicit runtime report/count behavioral RED is not
-  specified until U12 at wave 7. U28's AST declaration guard is insufficient.
-  A genuine earlier behavioral guard is required before U08 implementation.
-* **P1 R2-02, Architecture/Go:** the frozen sidecar permits empty
-  destination identity only at intent, yet source-only never-created
-  destination entries must reach verified rolled-back retirement.
-  Define truthful terminal transitions permitting empty destination identity
-  for that specific proven case, with restored source identity/hash and
-  mixed moved/pending coverage; never invent destination ownership.
-* **P2 R2-03, Constitution/Architecture/Parity:** U08's expanded completion
-  command still omits `TestU228U19_EmptyMigrationCreatesNoState`, although
-  U08 is its sole green-maker. Add its exact selector/PASS check, retaining
-  the intentionally excluded U07 recovery portion.
-* **P2 R2-04, Constitution/Parity:** U16 resolves the receipt's source
-  commit but does not bind the current guard run to that independently
-  captured tested production identity. A historical resolvable commit
-  must not be accepted as current-source test provenance.
-* **P2 R2-05, Parity:** U15's registration recipe checks token membership,
-  not flag/value ordering and duplicate/type rules. An incorrectly paired
-  `--cwd` can pass. Validate ordered typed arguments and compare with the
-  verified active-client recipe without exposing secret configuration.
+### P2 Findings and Holds
 
-The review counter is now 3, with two consecutive amendment FAILs.
-The planning circuit is open. **HALT for operator intervention; no further
-review retry, harvest or Ship handoff.** The proposed U28 is not created.
-The live manifest remains the same 27 tasks plus `002-C`, with 39 edges
-and nine waves; the prospective 28-task/41-edge model is not live.
-All new contracts and review history remain planning artifacts, not an
-execution-ready approval.
+* **R3-01, DOCS content contract:** require explicit legacy source-only
+  refusal/no terminal metadata, verified-new-run-only never-created
+  recovery and verified-terminal-only orphan retirement; date historical
+  OP2 absence rather than require it as an unconditional future fact.
+  A bounded exact-string/rejection correction is included in the final
+  candidate projection and syntax-checked. It was NOT independently
+  re-reviewed; the review budget is exhausted and the gate is not upgraded.
+* **R3-02, native execution prerequisite:** OP2 is unavailable on the
+  observed 9p/drvfs mount. U04 and BOTH U18 runs correctly halt before
+  verification. The operator must separately provide/authorize a qualified
+  workspace-contained POSIX fixture filesystem. No fallback, skip,
+  simulated native proof, configuration edit or approval is inferred.
 
-Mandatory escalation route resolution succeeded:
-`openai / gpt-6.2-sol / high`, context tier `long_context`, distinct from
-Stage's own resolved family. Engram CLI startup had failed twice, and
-capability discovery exposes code-symbol impact analysis, not a reasoning
-payload handoff. `ESCALATION_DEGRADED: engram-analysis-handoff-unavailable`;
-the existing operator-halt fallback applies. No failed operation is retried
-and no alternate analysis operation is invented.
+### P3 and Unverified Execution Evidence
 
-External blockers remain independently unchanged: original RED-baseline
-capture reference, strict audit 47 findings, source/runtime/root/log/
-topology checks, separate destructive approval and Orchestrator merge/lint.
-No operator plan approval, gate override or implementation authorization is
-recorded. The escalation payload and final checkpoint are in
-`docs/memory/2027-01-02/stage-228-contract-amendment.md`.
+* Live 228-S still contains its historical 27 queued tasks and 39 edges;
+  the 22-task/35-edge/13-wave design is a proposal, not a promoted manifest.
+* Cross-compilation, native behavior, full baseline suite, source Docline/
+  Markdown validation, runtime/root/start-record/topology and later
+  closure gates are not proven by Stage.
+* The 47 historical strict-audit findings remain separate from startup
+  success; a selected zero-findings gate must halt.
+* The old red_baseline_sha capture cross-reference remains unfixed but
+  unreachable because this design has ZERO red-deliverable tasks.
+* The 20-task session cap remains: ordinary work ends at wave 11, then
+  separately confirmed same-cursor resumption precedes the two exemptions.
+
+### Final Gate Disposition
+
+The ADVISORY is **not operator-approved**. No harvest, live task amendment,
+retirement, dependency rewrite, shipment assembly/change or Ship handoff
+occurs. There is no fourth review in this bounded operation.
+The exact corrected candidate projection is retained as planning text in
+`docs/memory/2027-01-02/stage-228-restructure-projection.md`.
+The prior review history remains in the superseded-plan memory snapshot.
+
+Bounded-limit escalation route resolved from fresh configuration:
+`openai / gpt-6.2-sol / high`, separate context tier `long_context`,
+distinct from Stage's own route. Engram daemon startup failed at intake
+and no reasoning-payload handoff is exposed:
+`ESCALATION_DEGRADED: engram-reasoning-handoff-unavailable`.
+Operator halt remains in force; no alternate execution/review is invented.
 
 <!-- plan-review-attempt: 3 -->
