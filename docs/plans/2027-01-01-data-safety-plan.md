@@ -564,7 +564,9 @@ these production objects stay unchanged through its own commit.
 The command captures them independently BEFORE the current guard run,
 enumerates the COMPLETE recursive HEAD production inventory and requires
 exact index path/mode/blob membership, including every expected file,
-requires raw source-file hashes and index modes to equal HEAD blobs,
+requires source-file hashes, computed with the repository's line-ending
+attributes (`git hash-object` without `--no-filters`, so a CRLF checkout
+of a text file matches its LF blob), and index modes to equal HEAD blobs,
 rejects assume-unchanged/skip-worktree/conflicted entries and EVERY
 untracked production input INCLUDING ignored files, validates
 the receipt against them, reruns all three named GREEN functions, then
@@ -575,7 +577,7 @@ guard's fresh fixture build information identifies its current build
 revision, and its `U16_CURRENT_SOURCE:` production objects match the
 command's OWN before/after window. The earlier receipt revision resolves
 to those same objects. No syntactic fixture-image digest claim is
-published or accepted. Raw/blob/index and complete untracked checks repeat
+published or accepted. Source/blob/index and complete untracked checks repeat
 AFTER the guards; dirty or masked production source refuses.
 Guard and fixture builds use the same child-local `GOENV=off`,
 `GOWORK=off`, `GOTOOLCHAIN=local` environment. Reject nonempty inherited
