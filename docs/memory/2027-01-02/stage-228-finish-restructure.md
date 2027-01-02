@@ -9,7 +9,7 @@ docline:
   date: '2027-01-02'
   created_at: '2027-01-02T08:57:15.070Z'
   agent: stage
-  status: staged
+  status: complete
 ---
 
 ## Authority and Scope
@@ -168,3 +168,21 @@ No stash intake/consumption, source/test/config/harness/GSD/held-shipment
 mutation, mount action, logs deletion, claim, push, PR or merge.
 Only explicit native backlog/planning/checkpoint paths will be committed;
 final index sync follows all mutations and the clean-tree topology re-check.
+
+## Final Gate and Commit
+
+Completed artifact commit:
+`9745a2e370ff376e57edda3deadbe20258a36234`.
+The exact pre_claim gate re-run at `2027-01-02T09:18:49Z` passed, exit 0,
+WORKTREE_CLEAN, forced false. Branch ownership, active-shipment invariant,
+manifest/status consistency, declared-root readiness, hold eligibility,
+backlog state and worktree topology all passed. No branch-only failure.
+The earlier WORKTREE_DIRTY was resolved by explicit full staging/commit,
+not by a force override, config change or feature-branch checkout.
+
+The final documentation commit will receive a current-HEAD read-only
+topology re-check, and the caller receives the final SHA/result.
+Stage output remains **228-S**, queued and structurally complete.
+Old checkpoint is abandoned; current Stage milestone resolved; zero active
+Stage checkpoints remain. No Ship claim/implementation/PR/merge or source
+test/linter execution occurred. Final index sync follows the last mutation.
